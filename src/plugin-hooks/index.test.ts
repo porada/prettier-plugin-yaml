@@ -228,6 +228,7 @@ test('sets and restores prior parser location functions', async () => {
 	const originalPlugins = options.plugins;
 	const callback = vi.fn(async (delegatedOptions: ParserOptions) => {
 		await Promise.resolve();
+
 		expect(delegatedOptions.locEnd).toBe(locEnd);
 		expect(delegatedOptions.locStart).toBe(locStart);
 	});
@@ -775,6 +776,7 @@ test.each([
 
 		const priorParse = vi.fn((text: string, options: ParserOptions) => {
 			expect(options.yamlState).toBe(true);
+
 			return prettierParsers.yaml.parse(text, options);
 		});
 		const priorPreprocess = vi.fn((text: string) =>
@@ -947,8 +949,10 @@ test('preserves removed plugins across prior parser hooks', async () => {
 	const priorParse = vi.fn((text: string, options: ParserOptions) => {
 		expect(options.plugins).toBe(replacementPlugins);
 		expect(options.plugins).not.toContain(removedPlugin);
+
 		return prettierParsers.yaml.parse(text, options);
 	});
+
 	const initializePriorParser = vi.fn(async () => {
 		await Promise.resolve();
 		return {
