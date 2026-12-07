@@ -144,7 +144,7 @@ Internally, the plugin applies the pattern as `new RegExp(pattern)`. Remember to
 ## Related
 
 - [**@standard-config/prettier**](https://github.com/standard-config/prettier)
-- [**prettier-plugin-expand-json**](https://github.com/porada/prettier-plugin-expand-json)
+- [**prettier-plugin-json-jsonc**](https://github.com/porada/prettier-plugin-json-jsonc)
 - [**prettier-plugin-markdown-html**](https://github.com/porada/prettier-plugin-markdown-html)
 
 ## License
