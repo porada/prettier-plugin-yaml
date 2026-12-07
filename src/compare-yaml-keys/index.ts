@@ -34,8 +34,8 @@ export default function compareYAMLKeys(
 }
 
 /**
- * Normalizes resolved non-NaN numeric sources for exact comparison without
- * expanding large exponents.
+ * Normalizes the source of a YAML number other than `NaN` for exact comparison
+ * without expanding exponents.
  */
 function normalizeNumericSource(source: string, format?: string): string {
 	const sign = source.startsWith('-') ? '-' : '';
@@ -51,7 +51,6 @@ function normalizeNumericSource(source: string, format?: string): string {
 	let coefficient: string;
 	let exponent = 0n;
 
-	// The YAML schema has already resolved this source as a non-NaN number
 	if (format === 'BIN' || format === 'HEX' || format === 'OCT') {
 		const prefix = {
 			BIN: '0b',
@@ -89,7 +88,7 @@ function normalizeNumericSource(source: string, format?: string): string {
 
 	const digits = coefficient.replace(/0+$/, '');
 
-	// Keep exponents symbolic so large exponents don’t expand the source
+	// Keep the exponent separate so large powers of ten need no extra digits.
 	exponent += BigInt(coefficient.length - digits.length);
 
 	return `${sign}${digits}e${exponent}`;

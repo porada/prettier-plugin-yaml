@@ -45,7 +45,7 @@ export default function preprocessYAML(
 	}
 
 	const documents = parseAllDocuments(text, {
-		// Keep numeric source text instead of reserializing rounded values
+		// Keep the original numeric spelling to avoid rounding.
 		customTags: (tags) =>
 			tags.map((tag) => {
 				if (
@@ -69,7 +69,7 @@ export default function preprocessYAML(
 							: (args[0].source ?? stringify(...args)),
 				};
 			}),
-		// Compare numeric keys for equality without rounding distinct values
+		// Compare numeric keys by source text to avoid rounding errors.
 		uniqueKeys: compareYAMLKeys,
 	});
 
@@ -239,8 +239,8 @@ function requiresSourcePositionPreservation(
 			? originalText.length
 			: text.length - (hasInsertedPragma ? YAML_PRAGMA_PREFIX.length : 0);
 
-	// Parser preprocessors can’t return source maps, so plugin-owned text
-	// changes are unsafe while Prettier is tracking original source positions
+	// Prettier tracks cursor and range positions in the original text. A parser
+	// preprocessor can’t return a source map to adjust them.
 	return (
 		(typeof cursorOffset === 'number' && cursorOffset >= 0) ||
 		(typeof rangeStart === 'number' && rangeStart > 0) ||
@@ -293,7 +293,8 @@ function detectPossiblePragmaInsertion(
 		return false;
 	}
 
-	// Only insertions by Prettier’s YAML printer can be ruled out from the text
+	// The text check assumes Prettier’s built-in pragma format. A custom
+	// inserter may shift source positions in other ways.
 	return (
 		printer?.insertPragma !== prettierPrinters.yaml.insertPragma ||
 		hasInsertedPragma
@@ -309,8 +310,8 @@ function createSyntaxError(
 	text: string,
 	{ mayHaveInsertedPragma, sourceText }: PreprocessState
 ): SyntaxError {
-	// Without a source map, positions in text that Prettier or prior
-	// `preprocess` hooks may have changed can’t be mapped to the original file
+	// A pragma or an earlier preprocessor can shift the error location. Without
+	// a source map, we can’t recover its position in the file.
 	if (mayHaveInsertedPragma || text !== sourceText) {
 		return new SyntaxError(
 			`[prettier-plugin-yaml] Failed to parse YAML:\n\n${error.message}`,
