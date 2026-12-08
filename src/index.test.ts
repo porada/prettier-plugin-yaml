@@ -13,9 +13,18 @@ test('exposes correct public API', () => {
 	expect(pluginYAML).toHaveProperty('defaultOptions');
 	expect(pluginYAML).toHaveProperty('options');
 	expect(pluginYAML).toHaveProperty('parsers');
-	expect(pluginYAML.parsers).toHaveProperty('yaml');
 
-	expectTypeOf<PluginOptions>().toBeObject();
+	expect(pluginYAML.parsers).toHaveProperty('yaml');
+	expect(pluginYAML.parsers?.yaml?.astFormat).toBe('yaml');
+
+	expectTypeOf<PluginOptions>().toEqualTypeOf<{
+		yamlBlockStyle?: 'folded' | 'literal' | undefined;
+		yamlCollectionStyle?: 'block' | 'flow' | undefined;
+		yamlQuoteKeys?: boolean | undefined;
+		yamlQuoteKeysMatching?: string | undefined;
+		yamlQuoteValues?: boolean | undefined;
+		yamlQuoteValuesMatching?: string | undefined;
+	}>();
 });
 
 const TEST_YAML = `
@@ -74,291 +83,6 @@ test('formats YAML', async () => {
 	expect(output).toMatchSnapshot();
 	await expect(format(output, options)).resolves.toBe(output);
 });
-
-test('preserves numeric precision with YAML formatting options', async () => {
-	const input = `foo:
-  - 9007199254740993
-  - 0.1234567890123456789
-bar: baz
-`;
-
-	const options = {
-		parser: 'yaml' as const,
-		plugins: [pluginYAML],
-		yamlCollectionStyle: 'flow' as const,
-		yamlQuoteValues: true,
-	};
-
-	const expectedOutput =
-		'{ foo: [9007199254740993, 0.1234567890123456789], bar: "baz" }\n';
-
-	const output = await format(input, options);
-
-	expect(output).toBe(expectedOutput);
-	await expect(format(output, options)).resolves.toBe(output);
-});
-
-test('preserves numeric precision in distinct mapping keys', async () => {
-	const input = `9007199254740992: foo
-9007199254740993: bar
-0.1234567890123456788: baz
-0.1234567890123456789: qux
-`;
-	const options = {
-		parser: 'yaml' as const,
-		plugins: [pluginYAML],
-		yamlQuoteValues: true,
-	};
-
-	const expectedOutput = `9007199254740992: "foo"
-9007199254740993: "bar"
-0.1234567890123456788: "baz"
-0.1234567890123456789: "qux"
-`;
-
-	const output = await format(input, options);
-
-	expect(output).toBe(expectedOutput);
-	await expect(format(output, options)).resolves.toBe(output);
-});
-
-test('rejects equivalent numeric mapping keys', async () => {
-	const options = {
-		parser: 'yaml' as const,
-		plugins: [pluginYAML],
-		yamlCollectionStyle: 'flow' as const,
-	};
-
-	await expect(format('0: foo\n-0: bar\n', options)).rejects.toThrow(
-		'Map keys must be unique'
-	);
-	await expect(format('1: foo\n0o1: bar\n', options)).rejects.toThrow(
-		'Map keys must be unique'
-	);
-	await expect(format('1: foo\n0x1: bar\n', options)).rejects.toThrow(
-		'Map keys must be unique'
-	);
-	await expect(format('1.0: foo\n1e0: bar\n', options)).rejects.toThrow(
-		'Map keys must be unique'
-	);
-});
-
-test('rejects equivalent numeric mapping keys in YAML 1.1 documents', async () => {
-	const input = `%YAML 1.1
----
-9007199254740993:00: foo
-540431955284459580: bar
-`;
-
-	await expect(
-		format(input, {
-			parser: 'yaml',
-			plugins: [pluginYAML],
-		})
-	).rejects.toThrow('Map keys must be unique');
-});
-
-test('reports YAML errors with source locations', async () => {
-	const input = 'foo: [bar,baz\nqux: quux\n';
-
-	const error = await getSyntaxError(
-		format(input, {
-			parser: 'yaml',
-			plugins: [pluginYAML],
-		})
-	);
-
-	expect(error.message).toMatchInlineSnapshot(`
-		"Flow sequence in block collection must be sufficiently indented and end with a ] at line 2, column 1:
-
-		foo: [bar,baz
-		qux: quux
-		^
-		"
-	`);
-	expect(error).toHaveProperty('loc', {
-		end: { column: 2, line: 2 },
-		start: { column: 1, line: 2 },
-	});
-	expect(error.cause).toBeInstanceOf(YAMLParseError);
-	expect(error.cause).toHaveProperty('message', error.message);
-});
-
-test('reports YAML errors after `insertPragma` without source locations', async () => {
-	const error = await getSyntaxError(
-		format('foo: bar\nfoo: baz\n', {
-			insertPragma: true,
-			parser: 'yaml',
-			plugins: [pluginYAML],
-		})
-	);
-
-	expect(error.message).toMatchInlineSnapshot(`
-		"[prettier-plugin-yaml] Failed to parse YAML:
-
-		Map keys must be unique at line 4, column 1:
-
-		foo: bar
-		foo: baz
-		^
-		"
-	`);
-	expect(error).not.toHaveProperty('loc');
-	expect(error.cause).toBeInstanceOf(YAMLParseError);
-});
-
-test('reports YAML errors with source locations after an existing pragma', async () => {
-	const error = await getSyntaxError(
-		format('# @prettier\nfoo: bar\nfoo: baz\n', {
-			insertPragma: true,
-			parser: 'yaml',
-			plugins: [pluginYAML],
-		})
-	);
-
-	expect(error.cause).toHaveProperty('message', error.message);
-	expect(error).toHaveProperty('loc', {
-		end: { column: 2, line: 3 },
-		start: { column: 1, line: 3 },
-	});
-});
-
-test('reports YAML errors without source locations after an ambiguous existing pragma', async () => {
-	const pragma = '# @format\n\n';
-	const input = `${pragma}foo: bar\nfoo: baz\n`;
-
-	const error = await getSyntaxError(
-		format(input, {
-			insertPragma: true,
-			parser: 'yaml',
-			plugins: [pluginYAML],
-			rangeEnd: input.length - pragma.length,
-		})
-	);
-
-	expect(error.message).toMatchInlineSnapshot(`
-		"[prettier-plugin-yaml] Failed to parse YAML:
-
-		Map keys must be unique at line 4, column 1:
-
-		foo: bar
-		foo: baz
-		^
-		"
-	`);
-	expect(error).not.toHaveProperty('loc');
-});
-
-test('reports YAML errors without source locations after a custom `insertPragma`', async () => {
-	const testPlugin: Plugin = {
-		printers: {
-			yaml: {
-				...prettierPluginYAML.printers.yaml,
-				insertPragma: (text) =>
-					text.replace('# generator\n', '# @format\n#\n'),
-			},
-		},
-	};
-
-	const error = await getSyntaxError(
-		format('# generator\nfoo: bar\nfoo: baz\n', {
-			insertPragma: true,
-			parser: 'yaml',
-			plugins: [testPlugin, pluginYAML],
-		})
-	);
-
-	expect(error.message).toMatchInlineSnapshot(`
-		"[prettier-plugin-yaml] Failed to parse YAML:
-
-		Map keys must be unique at line 4, column 1:
-
-		foo: bar
-		foo: baz
-		^
-		"
-	`);
-	expect(error).not.toHaveProperty('loc');
-	expect(error.cause).toBeInstanceOf(YAMLParseError);
-});
-
-test.each([
-	{
-		input: '# @prettier\n\nfoo: bar\nfoo: baz\n',
-		insertPragma: (text: string) =>
-			text.replace('# generator\n', '# @format\n#\n'),
-		line: 4,
-		requirePragma: true,
-	},
-	{
-		input: 'foo: bar\nfoo: baz\n',
-		insertPragma: undefined,
-		line: 2,
-		requirePragma: false,
-	},
-])(
-	'reports YAML errors with source locations when Prettier skips pragma insertion',
-	async ({ input, insertPragma, line, requirePragma }) => {
-		const testPlugin: Plugin = {
-			printers: {
-				yaml: {
-					...prettierPluginYAML.printers.yaml,
-					insertPragma,
-				},
-			},
-		};
-
-		const error = await getSyntaxError(
-			format(input, {
-				insertPragma: true,
-				parser: 'yaml',
-				plugins: [testPlugin, pluginYAML],
-				requirePragma,
-			})
-		);
-
-		expect(error.cause).toHaveProperty('message', error.message);
-		expect(error).toHaveProperty('loc', {
-			end: { column: 2, line },
-			start: { column: 1, line },
-		});
-	}
-);
-
-test('formats YAML with parser warnings', async () => {
-	const input = 'foo: !bar [baz,qux]\n';
-	const options = {
-		parser: 'yaml' as const,
-		plugins: [pluginYAML],
-		yamlQuoteValues: true,
-	};
-
-	const output = await format(input, options);
-
-	expect(output).toMatchInlineSnapshot(`
-		"foo: !bar ["baz", "qux"]
-		"
-	`);
-	await expect(format(output, options)).resolves.toBe(output);
-});
-
-test.each(['!!float', '!!int'])(
-	'preserves strings with an explicit `%s` tag',
-	async (tag) => {
-		const input = `foo: ${tag} "bar: baz"
-qux: ${tag} "# Comment"
-`;
-		const options = {
-			parser: 'yaml' as const,
-			plugins: [pluginYAML],
-		};
-
-		const expectedOutput = await format(input, { parser: 'yaml' });
-		const output = await format(input, options);
-
-		expect(output).toBe(expectedOutput);
-	}
-);
 
 test('respects `bracketSpacing`', async () => {
 	const options = {
@@ -484,25 +208,6 @@ test('respects `insertPragma`', async () => {
 		foo: ["bar", "baz"]
 		"
 	`);
-	await expect(format(output, options)).resolves.toBe(output);
-});
-
-test('respects `prettier-ignore` comments', async () => {
-	const input = `foo:
-  # prettier-ignore
-  ignored: [foo,bar]
-formatted: [baz,qux]
-`;
-	const options = {
-		parser: 'yaml' as const,
-		plugins: [pluginYAML],
-		yamlQuoteValues: true,
-	};
-
-	const expectedOutput = await format(input, { parser: 'yaml' });
-	const output = await format(input, options);
-
-	expect(output).toBe(expectedOutput);
 	await expect(format(output, options)).resolves.toBe(output);
 });
 
@@ -894,6 +599,291 @@ test('supports `yamlQuoteValuesMatching`', async () => {
 	).resolves.toBe(outputs.yamlQuoteValues);
 });
 
+test('preserves numeric precision with YAML formatting options', async () => {
+	const input = `foo:
+  - 9007199254740993
+  - 0.1234567890123456789
+bar: baz
+`;
+
+	const options = {
+		parser: 'yaml' as const,
+		plugins: [pluginYAML],
+		yamlCollectionStyle: 'flow' as const,
+		yamlQuoteValues: true,
+	};
+
+	const expectedOutput =
+		'{ foo: [9007199254740993, 0.1234567890123456789], bar: "baz" }\n';
+
+	const output = await format(input, options);
+
+	expect(output).toBe(expectedOutput);
+	await expect(format(output, options)).resolves.toBe(output);
+});
+
+test('preserves numeric precision in distinct mapping keys', async () => {
+	const input = `9007199254740992: foo
+9007199254740993: bar
+0.1234567890123456788: baz
+0.1234567890123456789: qux
+`;
+	const options = {
+		parser: 'yaml' as const,
+		plugins: [pluginYAML],
+		yamlQuoteValues: true,
+	};
+
+	const expectedOutput = `9007199254740992: "foo"
+9007199254740993: "bar"
+0.1234567890123456788: "baz"
+0.1234567890123456789: "qux"
+`;
+
+	const output = await format(input, options);
+
+	expect(output).toBe(expectedOutput);
+	await expect(format(output, options)).resolves.toBe(output);
+});
+
+test('rejects equivalent numeric mapping keys', async () => {
+	const options = {
+		parser: 'yaml' as const,
+		plugins: [pluginYAML],
+		yamlCollectionStyle: 'flow' as const,
+	};
+
+	await expect(format('0: foo\n-0: bar\n', options)).rejects.toThrow(
+		'Map keys must be unique'
+	);
+	await expect(format('1: foo\n0o1: bar\n', options)).rejects.toThrow(
+		'Map keys must be unique'
+	);
+	await expect(format('1: foo\n0x1: bar\n', options)).rejects.toThrow(
+		'Map keys must be unique'
+	);
+	await expect(format('1.0: foo\n1e0: bar\n', options)).rejects.toThrow(
+		'Map keys must be unique'
+	);
+});
+
+test('rejects equivalent numeric mapping keys in YAML 1.1 documents', async () => {
+	const input = `%YAML 1.1
+---
+9007199254740993:00: foo
+540431955284459580: bar
+`;
+
+	await expect(
+		format(input, {
+			parser: 'yaml',
+			plugins: [pluginYAML],
+		})
+	).rejects.toThrow('Map keys must be unique');
+});
+
+test('reports YAML errors with source locations', async () => {
+	const input = 'foo: [bar,baz\nqux: quux\n';
+
+	const error = await getSyntaxError(
+		format(input, {
+			parser: 'yaml',
+			plugins: [pluginYAML],
+		})
+	);
+
+	expect(error.message).toMatchInlineSnapshot(`
+		"Flow sequence in block collection must be sufficiently indented and end with a ] at line 2, column 1:
+
+		foo: [bar,baz
+		qux: quux
+		^
+		"
+	`);
+	expect(error).toHaveProperty('loc', {
+		end: { column: 2, line: 2 },
+		start: { column: 1, line: 2 },
+	});
+	expect(error.cause).toBeInstanceOf(YAMLParseError);
+	expect(error.cause).toHaveProperty('message', error.message);
+});
+
+test('reports YAML errors after `insertPragma` without source locations', async () => {
+	const error = await getSyntaxError(
+		format('foo: bar\nfoo: baz\n', {
+			insertPragma: true,
+			parser: 'yaml',
+			plugins: [pluginYAML],
+		})
+	);
+
+	expect(error.message).toMatchInlineSnapshot(`
+		"[prettier-plugin-yaml] Failed to parse YAML:
+
+		Map keys must be unique at line 4, column 1:
+
+		foo: bar
+		foo: baz
+		^
+		"
+	`);
+	expect(error).not.toHaveProperty('loc');
+	expect(error.cause).toBeInstanceOf(YAMLParseError);
+});
+
+test('reports YAML errors with source locations after an existing pragma', async () => {
+	const error = await getSyntaxError(
+		format('# @prettier\nfoo: bar\nfoo: baz\n', {
+			insertPragma: true,
+			parser: 'yaml',
+			plugins: [pluginYAML],
+		})
+	);
+
+	expect(error.cause).toHaveProperty('message', error.message);
+	expect(error).toHaveProperty('loc', {
+		end: { column: 2, line: 3 },
+		start: { column: 1, line: 3 },
+	});
+});
+
+test('reports YAML errors without source locations after an ambiguous existing pragma', async () => {
+	const pragma = '# @format\n\n';
+	const input = `${pragma}foo: bar\nfoo: baz\n`;
+
+	const error = await getSyntaxError(
+		format(input, {
+			insertPragma: true,
+			parser: 'yaml',
+			plugins: [pluginYAML],
+			rangeEnd: input.length - pragma.length,
+		})
+	);
+
+	expect(error.message).toMatchInlineSnapshot(`
+		"[prettier-plugin-yaml] Failed to parse YAML:
+
+		Map keys must be unique at line 4, column 1:
+
+		foo: bar
+		foo: baz
+		^
+		"
+	`);
+	expect(error).not.toHaveProperty('loc');
+});
+
+test('reports YAML errors without source locations after a custom `insertPragma`', async () => {
+	const testPlugin: Plugin = {
+		printers: {
+			yaml: {
+				...prettierPluginYAML.printers.yaml,
+				insertPragma: (text) =>
+					text.replace('# generator\n', '# @format\n#\n'),
+			},
+		},
+	};
+
+	const error = await getSyntaxError(
+		format('# generator\nfoo: bar\nfoo: baz\n', {
+			insertPragma: true,
+			parser: 'yaml',
+			plugins: [testPlugin, pluginYAML],
+		})
+	);
+
+	expect(error.message).toMatchInlineSnapshot(`
+		"[prettier-plugin-yaml] Failed to parse YAML:
+
+		Map keys must be unique at line 4, column 1:
+
+		foo: bar
+		foo: baz
+		^
+		"
+	`);
+	expect(error).not.toHaveProperty('loc');
+	expect(error.cause).toBeInstanceOf(YAMLParseError);
+});
+
+test.each([
+	{
+		input: '# @prettier\n\nfoo: bar\nfoo: baz\n',
+		insertPragma: (text: string) =>
+			text.replace('# generator\n', '# @format\n#\n'),
+		line: 4,
+		requirePragma: true,
+	},
+	{
+		input: 'foo: bar\nfoo: baz\n',
+		insertPragma: undefined,
+		line: 2,
+		requirePragma: false,
+	},
+])(
+	'reports YAML errors with source locations when Prettier skips pragma insertion',
+	async ({ input, insertPragma, line, requirePragma }) => {
+		const testPlugin: Plugin = {
+			printers: {
+				yaml: {
+					...prettierPluginYAML.printers.yaml,
+					insertPragma,
+				},
+			},
+		};
+
+		const error = await getSyntaxError(
+			format(input, {
+				insertPragma: true,
+				parser: 'yaml',
+				plugins: [testPlugin, pluginYAML],
+				requirePragma,
+			})
+		);
+
+		expect(error.cause).toHaveProperty('message', error.message);
+		expect(error).toHaveProperty('loc', {
+			end: { column: 2, line },
+			start: { column: 1, line },
+		});
+	}
+);
+
+test('formats YAML with parser warnings', async () => {
+	const input = 'foo: !bar [baz,qux]\n';
+	const options = {
+		parser: 'yaml' as const,
+		plugins: [pluginYAML],
+		yamlQuoteValues: true,
+	};
+
+	const output = await format(input, options);
+
+	expect(output).toMatchInlineSnapshot(`
+		"foo: !bar ["baz", "qux"]
+		"
+	`);
+	await expect(format(output, options)).resolves.toBe(output);
+});
+
+test.each(['!!float', '!!int'])(
+	'preserves strings with an explicit `%s` tag',
+	async (tag) => {
+		const input = `foo: ${tag} "bar: baz"
+qux: ${tag} "# Comment"
+`;
+		const options = {
+			parser: 'yaml' as const,
+			plugins: [pluginYAML],
+		};
+
+		const expectedOutput = await format(input, { parser: 'yaml' });
+		const output = await format(input, options);
+
+		expect(output).toBe(expectedOutput);
+	}
+);
+
 test('formats output from other plugins’ parser hooks', async () => {
 	const testPlugin: Plugin = {
 		parsers: {
@@ -924,7 +914,7 @@ test('formats output from other plugins’ parser hooks', async () => {
 	`);
 });
 
-test('reports YAML errors from other plugins’ `preprocess` hooks without source locations', async () => {
+test('reports YAML errors without source locations after other `preprocess` hooks', async () => {
 	const testPlugin: Plugin = {
 		parsers: {
 			yaml: {
@@ -978,7 +968,7 @@ test('preserves comment-only files', async () => {
 	expect(output).toBe(input);
 });
 
-test('formats in standalone mode', async () => {
+test('formats in standalone mode with native plugins', async () => {
 	const options = {
 		parser: 'yaml' as const,
 		plugins: [prettierPluginYAML, pluginYAML],
@@ -988,4 +978,23 @@ test('formats in standalone mode', async () => {
 	const output = await standaloneFormat(TEST_YAML, options);
 
 	expect(output).toBe(expectedOutput);
+});
+
+test('skips YAML options in a file with a `prettier-ignore` comment', async () => {
+	const input = `foo:
+  # prettier-ignore
+  ignored: [foo,bar]
+formatted: [baz,qux]
+`;
+	const options = {
+		parser: 'yaml' as const,
+		plugins: [pluginYAML],
+		yamlQuoteValues: true,
+	};
+
+	const expectedOutput = await format(input, { parser: 'yaml' });
+	const output = await format(input, options);
+
+	expect(output).toBe(expectedOutput);
+	await expect(format(output, options)).resolves.toBe(output);
 });

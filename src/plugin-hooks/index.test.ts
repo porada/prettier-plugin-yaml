@@ -324,7 +324,7 @@ test('preserves plugin lists reassigned by prior parsers', async () => {
 	expect(options.plugins).toBe(reassignedPlugins);
 });
 
-test('matches a single copy’s output alongside an independently loaded copy', async () => {
+test('matches one copy’s output beside an independent copy', async () => {
 	vi.resetModules();
 
 	const firstPlugin = await import('../index.ts');
@@ -1023,7 +1023,7 @@ test('respects `cursorOffset` with prior parser locations', async () => {
 });
 
 test.each(['after this plugin', 'alone', 'before this plugin'] as const)(
-	'uses location fields from a copied wrapper placed %s only when Prettier selects it',
+	'uses location fields of a copied wrapper placed %s only when it’s selected',
 	async (placement) => {
 		const parser = getDirectParser(pluginYAML);
 
@@ -1242,7 +1242,7 @@ test.each([
 	['preprocess', 'alone'],
 	['preprocess', 'before this plugin'],
 ] as const)(
-	'passes plugin list overrides from `%s` wrappers to the prior parser when placed %s',
+	'passes plugin lists from `%s` wrappers to the prior parser when placed %s',
 	async (hook, placement) => {
 		const parser = getDirectParser(pluginYAML);
 

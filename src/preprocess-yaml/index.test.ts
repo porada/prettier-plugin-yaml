@@ -80,7 +80,7 @@ test('respects `originalText` when preserving source positions', () => {
 	});
 });
 
-test('respects `prettier-ignore` comments', () => {
+test('skips YAML options in a file with a `prettier-ignore` comment', () => {
 	const input = `# prettier-ignore
 foo: [bar,baz]
 baz: qux
@@ -561,7 +561,7 @@ baz: quux
 	expect(error.cause).toHaveProperty('message', error.message);
 });
 
-test('reports YAML errors in text from prior `preprocess` hooks without source locations', () => {
+test('reports YAML errors without source locations after prior `preprocess` hooks', () => {
 	const input = 'foo: bar\n';
 	const preprocessedInput = 'foo: bar\nfoo: baz\n';
 	const options = {} as ParserOptions & PluginOptions;
@@ -608,7 +608,7 @@ test.each(['yamlQuoteKeysMatching', 'yamlQuoteValuesMatching'] as const)(
 	}
 );
 
-test('rejects invalid `yamlQuoteKeysMatching` patterns before invalid `yamlQuoteValuesMatching` patterns', () => {
+test('rejects an invalid `yamlQuoteKeysMatching` before `yamlQuoteValuesMatching`', () => {
 	expect(() =>
 		preprocess('foo: bar\n', {
 			yamlQuoteKeysMatching: '(',

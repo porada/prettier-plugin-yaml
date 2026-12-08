@@ -4,7 +4,6 @@ import type {
 	ParserHookName,
 	ParserInitializer,
 	ParseWithCompatibility,
-	PluginOptions,
 	PluginWithParsers,
 	PreprocessState,
 	ResolvedPriorParser,
@@ -12,25 +11,6 @@ import type {
 import { expectTypeOf, test } from 'vite-plus/test';
 
 test('exposes valid types', () => {
-	expectTypeOf<PluginOptions>()
-		.toHaveProperty('yamlBlockStyle')
-		.toEqualTypeOf<'folded' | 'literal' | undefined>();
-	expectTypeOf<PluginOptions>()
-		.toHaveProperty('yamlCollectionStyle')
-		.toEqualTypeOf<'block' | 'flow' | undefined>();
-	expectTypeOf<PluginOptions>()
-		.toHaveProperty('yamlQuoteKeys')
-		.toEqualTypeOf<boolean | undefined>();
-	expectTypeOf<PluginOptions>()
-		.toHaveProperty('yamlQuoteKeysMatching')
-		.toEqualTypeOf<string | undefined>();
-	expectTypeOf<PluginOptions>()
-		.toHaveProperty('yamlQuoteValues')
-		.toEqualTypeOf<boolean | undefined>();
-	expectTypeOf<PluginOptions>()
-		.toHaveProperty('yamlQuoteValuesMatching')
-		.toEqualTypeOf<string | undefined>();
-
 	expectTypeOf<ParserDelegation>().toEqualTypeOf<{
 		hook: ParserHookName;
 		parserName: 'yaml';
@@ -62,9 +42,6 @@ test('exposes valid types', () => {
 });
 
 test('extends Prettier’s `Options`', () => {
-	expectTypeOf<PrettierOptions>().toBeObject();
-	expectTypeOf<PrettierOptions>().toHaveProperty('useTabs');
-
 	expectTypeOf<PrettierOptions>()
 		.toHaveProperty('yamlBlockStyle')
 		.toEqualTypeOf<'folded' | 'literal' | undefined>();
