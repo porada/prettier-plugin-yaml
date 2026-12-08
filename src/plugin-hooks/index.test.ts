@@ -405,6 +405,26 @@ test('rejects incompatible wrappers before skipping shared hooks', async () => {
 	);
 });
 
+test('rejects incompatible wrappers that inherit from the current parser', async () => {
+	const wrapperParser = Object.create(getDirectParser(pluginYAML)) as Parser;
+	wrapperParser.astFormat = 'custom-yaml';
+
+	const wrapperPlugin: Plugin = {
+		parsers: {
+			yaml: wrapperParser,
+		},
+	};
+
+	await expect(
+		format(TEST_YAML, {
+			parser: 'yaml',
+			plugins: [wrapperPlugin, pluginYAML],
+		})
+	).rejects.toThrowErrorMatchingInlineSnapshot(
+		`[TypeError: [prettier-plugin-yaml] Unsupported AST format for the \`yaml\` parser. Expected \`yaml\`, received \`custom-yaml\`]`
+	);
+});
+
 test('passes compatible options to prior parsers', async () => {
 	let observedAstFormat: unknown;
 	let observedPlugins: ParserOptions['plugins'] | undefined;
@@ -741,6 +761,10 @@ test('avoids recursion through wrappers that inherit from the current parser', a
 		parser: 'yaml',
 		plugins: [wrapperPlugin],
 	});
+
+	expect(parseCallCount).toBe(1);
+
+	parseCallCount = 0;
 
 	const output = await format(TEST_YAML, {
 		parser: 'yaml',

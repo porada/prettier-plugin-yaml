@@ -51,10 +51,11 @@ export function markParserAsOwn(parser: Parser): Parser {
 }
 
 /**
- * Checks whether a parser defines or inherits this plugin’s marker.
+ * Checks whether the parser itself defines this plugin’s marker. A wrapper can
+ * inherit the marker while overriding a hook.
  */
 function isOwnParser(parser: Parser): boolean {
-	return Reflect.get(parser, PARSER_MARKER) === true;
+	return Object.hasOwn(parser, PARSER_MARKER);
 }
 
 /**
@@ -156,8 +157,9 @@ export function createPriorParserResolver(
 }
 
 /**
- * Finds the nearest prior compatible parser with a distinct implementation of
- * the requested hook.
+ * Finds the nearest prior compatible parser, skipping copies of this plugin’s
+ * hook. A `preprocess` lookup returns `undefined` if that parser omits the
+ * hook, even when an earlier parser defines it.
  */
 async function findPriorParser(
 	state: ResolverState,
