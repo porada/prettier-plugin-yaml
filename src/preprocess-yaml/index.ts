@@ -115,7 +115,7 @@ export default function preprocessYAML(
 	}
 
 	const scalarVisitor: Parameters<typeof visit>[1] = {
-		Scalar(key, node) {
+		Scalar(key, node, path) {
 			const { type, value } = node;
 
 			// Match and quote numbers and timestamps by their source text to
@@ -139,6 +139,17 @@ export default function preprocessYAML(
 				// Quoting the symbol for a YAML 1.1 merge key would turn `<<`
 				// into an ordinary string key.
 				if (typeof value === 'symbol') {
+					return;
+				}
+
+				const collection = path.at(-2);
+
+				// `yaml` can write a `!!set` only if all its values are `null`.
+				if (
+					!isKey &&
+					isMap(collection) &&
+					collection.tag === 'tag:yaml.org,2002:set'
+				) {
 					return;
 				}
 

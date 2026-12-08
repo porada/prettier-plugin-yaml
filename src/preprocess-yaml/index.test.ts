@@ -585,6 +585,30 @@ bar: "false"
 	}
 );
 
+test.each([
+	{
+		input: 'foo: !!set\n  a: null\n  b: ~\nbar: null\n',
+		output: 'foo: !!set\n  ? a\n  ? b\nbar: "null"\n',
+	},
+	{
+		input: 'foo: !!set\n  a:\nbar:\n',
+		output: 'foo: !!set\n  ? a\nbar: "null"\n',
+	},
+	{
+		input: 'foo: !!set { a: null }\nbar: { baz: null }\n',
+		output: 'foo: !!set { a }\nbar: { baz: "null" }\n',
+	},
+])(
+	'leaves `!!set` values unquoted when the pattern matches `null`',
+	({ input, output: expectedOutput }) => {
+		const options = { yamlQuoteValuesMatching: '^(true|false|null)$' };
+		const output = preprocess(input, options);
+
+		expect(output).toBe(expectedOutput);
+		expect(preprocess(output, options)).toBe(output);
+	}
+);
+
 test('rejects duplicate mapping keys', () => {
 	expect(() =>
 		preprocess('0.1234567890123456789: bar\n0.1234567890123456789: baz\n')
@@ -820,6 +844,30 @@ test('preserves NaN mapping keys in YAML documents', () => {
 	expect(preprocess(yaml11Input)).toBe(yaml11Input);
 	expect(preprocess(yaml12Input)).toBe(yaml12Input);
 });
+
+test.each([
+	{
+		options: { yamlQuoteKeys: true },
+		output: '&foo "1": bar\n"baz": *foo\n',
+	},
+	{
+		options: { yamlQuoteKeysMatching: '^1$' },
+		output: '&foo "1": bar\nbaz: *foo\n',
+	},
+] as const)(
+	'resolves alias values to anchored keys converted to strings',
+	({ options, output: expectedOutput }) => {
+		const input = '&foo 1: bar\nbaz: *foo\n';
+		const output = preprocess(input, options);
+
+		expect(output).toBe(expectedOutput);
+		expect(preprocess(output, options)).toBe(output);
+		expect(parseDocument(output).toJS()).toStrictEqual({
+			1: 'bar',
+			baz: '1',
+		});
+	}
+);
 
 test('preserves quoted merge-like keys', () => {
 	const input = `foo: &foo
