@@ -767,6 +767,186 @@ qux:
 );
 
 test.each([{ yamlQuoteKeys: true }, { yamlQuoteKeysMatching: '.*' }] as const)(
+	'preserves merge keys in YAML 1.1 documents with key quoting options',
+	(options) => {
+		const input = `%YAML 1.1
+---
+foo: &foo
+  bar: baz
+qux:
+  <<: *foo
+`;
+		const expectedOutput = `%YAML 1.1
+---
+"foo": &foo
+  "bar": baz
+"qux":
+  <<: *foo
+`;
+		const output = preprocess(input, options);
+
+		expect(output).toBe(expectedOutput);
+		expect(preprocess(output, options)).toBe(output);
+		expect(parseDocument(output).toJS()).toStrictEqual(
+			parseDocument(input).toJS()
+		);
+	}
+);
+
+test.each([
+	{ documentStart: '%YAML 1.1\n---\n', place: 'in YAML 1.1 documents' },
+	{ documentStart: '', place: 'without a YAML directive' },
+])('preserves quoted merge-like keys $place', ({ documentStart }) => {
+	const input = `${documentStart}foo: &foo
+  bar: baz
+qux:
+  "<<": *foo
+quux:
+  '<<': corge
+grault:
+  <<: *foo
+`;
+	const expectedOutput = `${documentStart}foo: &foo
+  bar: baz
+qux:
+  "<<": *foo
+quux:
+  "<<": corge
+grault:
+  <<: *foo
+`;
+	const output = preprocess(input);
+
+	expect(output).toBe(expectedOutput);
+	expect(preprocess(output)).toBe(output);
+	expect(parseDocument(output).toJS()).toStrictEqual(
+		parseDocument(input).toJS()
+	);
+});
+
+test.each([
+	{
+		documentStart: '%YAML 1.1\n---\n',
+		options: { yamlQuoteKeys: true },
+		place: 'in YAML 1.1 documents',
+	},
+	{
+		documentStart: '%YAML 1.1\n---\n',
+		options: { yamlQuoteKeysMatching: '.*' },
+		place: 'in YAML 1.1 documents',
+	},
+	{
+		documentStart: '',
+		options: { yamlQuoteKeys: true },
+		place: 'without a YAML directive',
+	},
+	{
+		documentStart: '',
+		options: { yamlQuoteKeysMatching: '.*' },
+		place: 'without a YAML directive',
+	},
+] as const)(
+	'preserves quoted merge-like keys $place when quoting keys',
+	({ documentStart, options }) => {
+		const input = `${documentStart}foo: &foo
+  bar: baz
+qux:
+  "<<": *foo
+quux:
+  '<<': corge
+grault:
+  <<: *foo
+`;
+		const expectedOutput = `${documentStart}"foo": &foo
+  "bar": baz
+"qux":
+  "<<": *foo
+"quux":
+  "<<": corge
+"grault":
+  <<: *foo
+`;
+		const output = preprocess(input, options);
+
+		expect(output).toBe(expectedOutput);
+		expect(preprocess(output, options)).toBe(output);
+		expect(parseDocument(output).toJS()).toStrictEqual(
+			parseDocument(input).toJS()
+		);
+	}
+);
+
+test.each([
+	{ documentStart: '%YAML 1.1\n---\n', place: 'in YAML 1.1 documents' },
+	{ documentStart: '', place: 'without a YAML directive' },
+])(
+	'formats merge-like values $place like other strings',
+	({ documentStart }) => {
+		const input = `${documentStart}foo: <<
+bar: "<<"
+baz: |-
+  <<
+qux:
+  - "<<"
+`;
+		const options = {
+			default: {},
+			yamlQuoteValues: { yamlQuoteValues: true },
+			yamlQuoteValuesMatching: { yamlQuoteValuesMatching: '^<<$' },
+		};
+		const quotedOutput = `${documentStart}foo: "<<"
+bar: "<<"
+baz: "<<"
+qux:
+  - "<<"
+`;
+		const expectedOutputs = {
+			default: `${documentStart}foo: <<
+bar: <<
+baz: |-
+  <<
+qux:
+  - <<
+`,
+			yamlQuoteValues: quotedOutput,
+			yamlQuoteValuesMatching: quotedOutput,
+		};
+
+		const outputs = {
+			default: preprocess(input, options.default),
+			yamlQuoteValues: preprocess(input, options.yamlQuoteValues),
+			yamlQuoteValuesMatching: preprocess(
+				input,
+				options.yamlQuoteValuesMatching
+			),
+		};
+
+		expect(outputs).toStrictEqual(expectedOutputs);
+		expect(preprocess(outputs.default, options.default)).toBe(
+			outputs.default
+		);
+		expect(
+			preprocess(outputs.yamlQuoteValues, options.yamlQuoteValues)
+		).toBe(outputs.yamlQuoteValues);
+		expect(
+			preprocess(
+				outputs.yamlQuoteValuesMatching,
+				options.yamlQuoteValuesMatching
+			)
+		).toBe(outputs.yamlQuoteValuesMatching);
+		expect(parseDocument(outputs.default).toJS()).toStrictEqual(
+			parseDocument(input).toJS()
+		);
+		expect(parseDocument(outputs.yamlQuoteValues).toJS()).toStrictEqual(
+			parseDocument(input).toJS()
+		);
+		expect(
+			parseDocument(outputs.yamlQuoteValuesMatching).toJS()
+		).toStrictEqual(parseDocument(input).toJS());
+	}
+);
+
+test.each([{ yamlQuoteKeys: true }, { yamlQuoteKeysMatching: '.*' }] as const)(
 	'preserves explicitly tagged keys with key quoting options',
 	(options) => {
 		const input = `? !!timestamp 2001-12-15T02:59:43.123Z

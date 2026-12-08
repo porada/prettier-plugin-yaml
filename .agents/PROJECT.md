@@ -48,3 +48,7 @@ Duplicate keys that resolve to timestamps or binary data can pass the uniqueness
 ## Scalar Spelling
 
 The plugin writes numbers from their source text. Writing the parsed JavaScript number can round a large integer or lose precision in a decimal.
+
+Key quoting options leave a plain, untagged `<<` key unquoted in every YAML version, even with a matching pattern. Many YAML consumers still apply the merge, and quoting the key would disable it for them. The `yaml` library resolves the key to a string in its default YAML 1.2 schema and to a merge symbol in the YAML 1.1 schema.
+
+In the YAML 1.1 schema, `yaml` writes an untagged `<<` string in plain style even when the plugin has chosen another style. The plugin keeps quotes around an untagged key spelled `"<<"` or `'<<'` so it cannot become a merge. An untagged `<<` string value follows the usual style rules. Unnecessary quotes come off by default, value quoting options can request them, and a folded or literal block can keep its style.

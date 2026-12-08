@@ -45,12 +45,29 @@ export default function preprocessYAML(
 	}
 
 	const documents = parseAllDocuments(text, {
-		// Keep the original numeric spelling to avoid rounding.
 		customTags: (tags) =>
 			tags.map((tag) => {
+				if (typeof tag === 'string' || !tag.stringify) {
+					return tag;
+				}
+
+				const { stringify } = tag;
+
+				// The YAML 1.1 merge tag writes plain `<<`. Use the string
+				// writer for quoted keys and other non-plain strings.
+				if (tag.tag === 'tag:yaml.org,2002:merge') {
+					return {
+						...tag,
+						stringify: (...args: Parameters<typeof stringify>) =>
+							typeof args[0].value === 'string' &&
+							args[0].type !== Scalar.PLAIN
+								? stringTag.stringify!(...args)
+								: stringify(...args),
+					};
+				}
+
+				// Keep the original numeric spelling to avoid rounding.
 				if (
-					typeof tag === 'string' ||
-					!tag.stringify ||
 					![
 						'tag:yaml.org,2002:float',
 						'tag:yaml.org,2002:int',
@@ -58,8 +75,6 @@ export default function preprocessYAML(
 				) {
 					return tag;
 				}
-
-				const { stringify } = tag;
 
 				return {
 					...tag,
@@ -128,6 +143,12 @@ export default function preprocessYAML(
 
 			if (typeof value !== 'string') {
 				if (node.tag) {
+					return;
+				}
+
+				// Quoting the symbol for a YAML 1.1 merge key would turn `<<`
+				// into an ordinary string key.
+				if (typeof value === 'symbol') {
 					return;
 				}
 
