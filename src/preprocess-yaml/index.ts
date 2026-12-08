@@ -516,12 +516,15 @@ function hasPrettierIgnore(
 }
 
 /**
- * Checks whether the last line of a leading comment is `prettier-ignore`.
+ * Checks whether the last leading comment line is `prettier-ignore`.
  */
 function hasPrettierIgnoreComment({
 	commentBefore,
 }: {
 	commentBefore?: string | null;
 }): boolean {
-	return commentBefore?.split('\n').at(-1)?.trim() === 'prettier-ignore';
+	// `yaml` can retain blank lines as trailing newlines in `commentBefore`.
+	const lastLine = commentBefore?.replace(/\n+$/, '').split('\n').at(-1);
+
+	return lastLine?.trim() === 'prettier-ignore';
 }

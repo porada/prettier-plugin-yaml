@@ -29,7 +29,9 @@ When the plugin parses YAML after an earlier `preprocess` hook changes the text,
 
 ### Ignore Directives
 
-A `# prettier-ignore` directive in any document leaves the whole file to Prettier. This keeps preprocessing from rewriting ignored text before Prettier sees it. The directive must be the last line of a leading comment on a document or node. An inline comment after a value or the same text inside a scalar doesn’t trigger the fallback.
+A `# prettier-ignore` directive in any document leaves the whole file to Prettier. This keeps preprocessing from rewriting ignored text before Prettier sees it. The directive must be the last comment line in a leading comment on a document or node. Blank lines may follow it, but another comment line, even a bare `#`, prevents the match. An inline comment after a value or the same text inside a scalar doesn’t trigger the fallback.
+
+For `key: # prettier-ignore`, `yaml` reports a leading comment only if a value starts on a later line (block or flow collection, scalar, or alias). Prettier can still reformat those collections. A standalone `# prettier-ignore` before `%YAML` or `%TAG` also counts as a leading comment. Both placements bypass YAML options for the whole file, even with a blank line after the comment.
 
 ### Key Quoting
 

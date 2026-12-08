@@ -1118,3 +1118,51 @@ formatted: [baz,qux]
 	expect(output).toBe(expectedOutput);
 	await expect(format(output, options)).resolves.toBe(output);
 });
+
+test.each([
+	'---\n# prettier-ignore\n\nfoo: [a,b]\n',
+	'foo:\n  # prettier-ignore\n\n  bar: [a,b]\nbaz: qux\n',
+	'foo:\n  # prettier-ignore\n\n\n  [a,b]\nbaz: qux\n',
+	'- a\n# prettier-ignore\n\n- [a,b]\n',
+	'[\n  # prettier-ignore\n\n  [a,b],\n  c,\n]\n',
+])(
+	'skips YAML options when blank lines follow a `prettier-ignore` comment',
+	async (input) => {
+		const options = {
+			parser: 'yaml' as const,
+			plugins: [pluginYAML],
+			yamlQuoteValues: true,
+		};
+
+		const expectedOutput = await format(input, { parser: 'yaml' });
+		const output = await format(input, options);
+
+		expect(output).toBe(expectedOutput);
+		await expect(format(output, options)).resolves.toBe(output);
+	}
+);
+
+test.each([
+	{
+		input: 'foo:\n  # prettier-ignore\n  #\n  bar: [a,b]\n',
+		output: 'foo:\n  # prettier-ignore\n  #\n  bar: ["a", "b"]\n',
+	},
+	{
+		input: 'foo:\n  # prettier-ignore\n\n  # Comment\n  bar: [a,b]\n',
+		output: 'foo:\n  # prettier-ignore\n\n  # Comment\n  bar: ["a", "b"]\n',
+	},
+])(
+	'applies YAML options when a comment line follows `prettier-ignore`',
+	async ({ input, output: expectedOutput }) => {
+		const options = {
+			parser: 'yaml' as const,
+			plugins: [pluginYAML],
+			yamlQuoteValues: true,
+		};
+
+		const output = await format(input, options);
+
+		expect(output).toBe(expectedOutput);
+		await expect(format(output, options)).resolves.toBe(output);
+	}
+);
