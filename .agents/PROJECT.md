@@ -1,0 +1,50 @@
+# Project Documentation
+
+See [`AGENTS.md`](../AGENTS.md) for project instructions.
+
+## Accepted Limitations
+
+### Cursor and Range Formatting
+
+When the plugin detects an active cursor offset or a partial range, it passes the text through to Prettier without applying its YAML options or rejecting duplicate keys.
+
+With `insertPragma` enabled, `requirePragma` disabled, and no active cursor, the plugin uses the built-in YAML printer’s prefix and the range end to detect pragma insertion.
+
+- If the input already starts with `# @format\n\n` and the range runs from zero to `input.length - 11`, the plugin mistakes that 11-character prefix for a fresh insertion. It preprocesses the whole file and can rewrite text or reject duplicate keys outside the requested range.
+- During whole-file formatting, a custom inserter can lengthen input that lacks a recognized pragma. If the result doesn’t match the built-in prefix and range, the original range end looks partial. The plugin skips even default quote removal and duplicate-key validation. If Prettier recognizes a pragma in the inserted text, the next pass skips insertion and the plugin can change the output or reject duplicate keys.
+
+### Error Locations
+
+When the plugin parses YAML after an earlier `preprocess` hook changes the text, a parse error’s line and column refer to the edited input. The plugin keeps the `yaml` diagnostic and omits the location Prettier would use to highlight the original text. With `insertPragma` enabled and `requirePragma` disabled, it also omits that location if the text and range match an insertion by the built-in YAML printer or if the active pragma inserter is custom or unknown. When a custom insertion [causes the plugin to skip preprocessing](#cursor-and-range-formatting), Prettier’s own diagnostics can point into the text after insertion.
+
+### Ignore Directives
+
+A `# prettier-ignore` directive in any document leaves the whole file to Prettier. This keeps preprocessing from rewriting ignored text before Prettier sees it. The directive must be the last line of a leading comment on a document or node. An inline comment after a value or the same text inside a scalar doesn’t trigger the fallback.
+
+### Key Quoting
+
+In an ordinary mapping, `yamlQuoteKeys` or `yamlQuoteKeysMatching` can turn `1` beside `"1"` into two directly written `"1"` keys. The first formatting pass writes both keys and the next pass rejects them. The same happens to the members of `!!set {1, "1"}`. For `!!omap` entries `1: a` and `"1": b`, Prettier rejects the duplicate keys when it parses the converted entries on the first pass.
+
+If a collision involves an alias key, the output can stay stable while one entry overrides the other when read. This can happen with `yamlQuoteValuesMatching` alone if converting an anchored non-string value makes an alias key resolve to the same string as a sibling key.
+
+Key quoting can convert a non-string key in a merged mapping to match a string key written in the receiving mapping. Formatting succeeds and the output is stable. For consumers that apply the merge, including `yaml` in its YAML 1.1 schema, the explicit entry overrides the merged one.
+
+When either key quoting option converts an anchored non-string scalar key, formatting can succeed and produce stable output even though every alias to that key now resolves to the new string, including aliases used as values.
+
+### Parser Composition
+
+Parser composition requires Prettier’s `yaml` AST format for both prior parsers and wrappers. The plugin supports the [documented plugin order](../README.md#usage), with this plugin last among YAML plugins. It also recognizes wrappers that spread its parser or inherit from it by prototype. A selected wrapper built by hand lacks the marker that identifies it as already running. If it calls back into this plugin, its hook can run twice.
+
+A wrapper that edits the text before calling this plugin’s `preprocess` directly gives the plugin only the edited text. Error locations then refer to that text. If the wrapper makes the text longer, the original range end can look like a partial range, so the plugin skips its options and the duplicate-key check.
+
+### YAML Round Trip
+
+The plugin sets `lineWidth: 0` to keep `yaml` from wrapping strings. When a line break represents a space in a folded block scalar or a multi-line plain or quoted scalar, `yaml` alone with this setting can print the text on one line where plain Prettier keeps the original break. The `yaml` printer can also insert a blank line before a comment that ends a document.
+
+When a collection keeps its flow style or `yamlCollectionStyle: 'flow'` converts it to that style, `yaml` treats an inline comment after the last item’s trailing comma as belonging to the collection. It can print the comment after the closing brace or bracket. If the input already contains the comma, parsing and printing that input with `yaml` alone reproduces the first-pass move. If Prettier adds the comma, parsing and printing the first-pass output with `yaml` alone reproduces the move on the next pass. Prettier can move the comment past later entries and outside an enclosing mapping, and successive passes can move it outward through nested sequences. These moves preserve the parsed data.
+
+Duplicate keys that resolve to timestamps or binary data can pass the uniqueness check. Each occurrence resolves to a separate object, and the key comparison tests those objects by identity. The same keys pass with `yaml` alone.
+
+## Scalar Spelling
+
+The plugin writes numbers from their source text. Writing the parsed JavaScript number can round a large integer or lose precision in a decimal.
