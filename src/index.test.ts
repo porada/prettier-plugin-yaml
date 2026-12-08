@@ -4,7 +4,7 @@ import { format, formatWithCursor } from 'prettier';
 import * as prettierPluginYAML from 'prettier/plugins/yaml';
 import { format as standaloneFormat } from 'prettier/standalone';
 import { expect, expectTypeOf, test } from 'vite-plus/test';
-import { YAMLParseError } from 'yaml';
+import { parseAllDocuments, YAMLParseError } from 'yaml';
 import * as pluginYAML from './index.ts';
 
 test('exposes correct public API', () => {
@@ -69,6 +69,10 @@ async function getSyntaxError(promise: Promise<unknown>): Promise<SyntaxError> {
 	}
 
 	throw new TypeError('Expected a `SyntaxError`');
+}
+
+function parseYAML(text: string): unknown[] {
+	return parseAllDocuments(text).map((document) => document.toJS());
 }
 
 test('formats YAML', async () => {
@@ -880,6 +884,123 @@ qux: ${tag} "# Comment"
 		const output = await format(input, options);
 
 		expect(output).toBe(expectedOutput);
+	}
+);
+
+test('keeps quotes when a line in a multi-line string ends with a colon', async () => {
+	const input = 'message: "Error:\\nsomething failed"\n';
+
+	const expectedOutput = await format(input, { parser: 'yaml' });
+	const output = await format(input, {
+		parser: 'yaml',
+		plugins: [pluginYAML],
+	});
+
+	expect(output).toBe(expectedOutput);
+});
+
+test.each([
+	{ input: 'foo: " \\n"\n', options: {}, output: 'foo: "\\ \\n"\n' },
+	{
+		input: 'foo: " \\n\\t\\n" # Comment\n',
+		options: { yamlBlockStyle: 'literal' },
+		output: 'foo: "\\ \\n\\t\\n" # Comment\n',
+	},
+] as const)(
+	'keeps quotes on strings of whitespace and line breaks',
+	async ({ input, options, output: expectedOutput }) => {
+		const formatOptions = {
+			parser: 'yaml' as const,
+			plugins: [pluginYAML],
+			...options,
+		};
+
+		const output = await format(input, formatOptions);
+
+		expect(output).toBe(expectedOutput);
+		await expect(format(output, formatOptions)).resolves.toBe(output);
+		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
+	}
+);
+
+test.each([
+	{ input: '"\\uFEFFfoo": bar\n', output: '"\uFEFFfoo": bar\n' },
+	{ input: '"\\uFEFF"\n', output: '"\uFEFF"\n' },
+])(
+	'keeps quotes on a byte order mark that starts a document',
+	async ({ input, output: expectedOutput }) => {
+		const options = {
+			parser: 'yaml' as const,
+			plugins: [pluginYAML],
+		};
+
+		const output = await format(input, options);
+
+		expect(output).toBe(expectedOutput);
+		await expect(format(output, options)).resolves.toBe(output);
+		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
+	}
+);
+
+test.each([
+	{
+		input: 'foo: bar\n"\\uFEFFbaz": qux\n',
+		output: 'foo: bar\n\uFEFFbaz: qux\n',
+	},
+	{ input: '---\n"\\uFEFFfoo": bar\n', output: '---\n\uFEFFfoo: bar\n' },
+])(
+	'removes quotes from a byte order mark after the start of a document',
+	async ({ input, output: expectedOutput }) => {
+		const options = {
+			parser: 'yaml' as const,
+			plugins: [pluginYAML],
+		};
+
+		const output = await format(input, options);
+
+		expect(output).toBe(expectedOutput);
+		await expect(format(output, options)).resolves.toBe(output);
+		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
+	}
+);
+
+test('quotes block scalars that can’t use plain style in a flow collection', async () => {
+	const input = 'foo: |-\n  bar:\n  baz\n';
+	const options = {
+		parser: 'yaml' as const,
+		plugins: [pluginYAML],
+		yamlCollectionStyle: 'flow' as const,
+	};
+
+	const output = await format(input, options);
+
+	expect(output).toBe('{ foo: "bar:\\nbaz" }\n');
+	await expect(format(output, options)).resolves.toBe(output);
+});
+
+test.each([
+	{
+		input: 'foo: "bar\\nbaz" # Comment\n',
+		output: 'foo: |- # Comment\n  bar\n  baz\n',
+	},
+	{
+		input: 'foo: "bar\\n\\n"\n\nbaz: qux\n',
+		output: 'foo: |+\n  bar\n\nbaz: qux\n',
+	},
+])(
+	'preserves comments and final line breaks in restyled block scalars',
+	async ({ input, output: expectedOutput }) => {
+		const options = {
+			parser: 'yaml' as const,
+			plugins: [pluginYAML],
+			yamlBlockStyle: 'literal' as const,
+		};
+
+		const output = await format(input, options);
+
+		expect(output).toBe(expectedOutput);
+		await expect(format(output, options)).resolves.toBe(output);
+		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
 	}
 );
 

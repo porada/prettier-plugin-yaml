@@ -4,6 +4,16 @@ See [`AGENTS.md`](../AGENTS.md) for project instructions.
 
 ## Accepted Limitations
 
+### Block Scalars
+
+Outside flow collections, `yamlBlockStyle` or [default quote removal](#scalar-styles) can move a quoted value’s inline comment onto a literal or folded block header. If the value is non-empty and its first content line is empty after JavaScript’s `trim()`, Prettier adds one leading line break per pass.
+
+Unquoting a key with multiple trailing breaks can produce `|+` or `>+` in a `!!set` or a block mapping whose entries all omit `:`. Immediately before the final document’s `...` or stream end, a valueless key in either style gains one trailing break per Prettier pass.
+
+Unquoting a nested mapping’s last value can produce a `|+` block. If a comment at that mapping’s indentation follows, Prettier adds two trailing breaks per pass when the comment ends the stream and can add one per pass before an enclosing collection’s next entry.
+
+When the plugin restyles a valueless folded or literal key that opens the stream without `---`, Prettier can expose its leading `U+FEFF` as a byte order mark. YAML then drops it from the key.
+
 ### Cursor and Range Formatting
 
 When the plugin detects an active cursor offset or a partial range, it passes the text through to Prettier without applying its YAML options or rejecting duplicate keys.
@@ -36,6 +46,20 @@ When either key quoting option converts an anchored non-string scalar key, forma
 Parser composition requires Prettier’s `yaml` AST format for both prior parsers and wrappers. The plugin supports the [documented plugin order](../README.md#usage), with this plugin last among YAML plugins. It also recognizes wrappers that spread its parser or inherit from it by prototype. A selected wrapper built by hand lacks the marker that identifies it as already running. If it calls back into this plugin, its hook can run twice.
 
 A wrapper that edits the text before calling this plugin’s `preprocess` directly gives the plugin only the edited text. Error locations then refer to that text. If the wrapper makes the text longer, the original range end can look like a partial range, so the plugin skips its options and the duplicate-key check.
+
+### Scalar Styles
+
+When the plugin selects a new style for a string, it checks whether the text `yaml` would write parses as the same string. If the check fails, the plugin falls back to the source style. Quotes can therefore stay around a string when a colon at the end of a line would become mapping syntax or when the parser would consume a leading `U+FEFF` as a byte order mark. A string of whitespace and line breaks can also keep its quotes if removing them or applying `yamlBlockStyle` would lose whitespace. For example, `" \n"` stays quoted with default options.
+
+When the plugin removes quotes from a multi-line string outside flow collections, `yaml` can write a literal block if the value cannot be written plain. This can happen with default options.
+
+When `yaml` writes a folded or literal key in a block mapping as an explicit plain or quoted key, Prettier can drop the `?`. If the resulting implicit key exceeds 1,024 UTF-16 code units, the next formatting pass rejects it. This can happen with default options or either key quoting option.
+
+### Whitespace in Multi-Line Flow Scalars
+
+In multi-line plain or quoted scalars, Prettier can strip whitespace that YAML preserves but JavaScript’s `trim()` removes. It does so immediately before an internal line break or after the next line’s indentation.
+
+Quote removal can expose an escaped `\n` as a physical break in plain style at any length. `yamlCollectionStyle: 'flow'` can also convert a block scalar to plain style. In double-quoted output, as with `yamlQuoteValues`, `yaml` can expand a non-final `\n` outside implicit keys once `JSON.stringify(value).length` reaches 40 UTF-16 code units.
 
 ### YAML Round Trip
 

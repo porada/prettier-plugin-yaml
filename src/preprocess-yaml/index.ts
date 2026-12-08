@@ -1,12 +1,20 @@
 import type { ParserOptions, Printer } from 'prettier';
-import type { YAMLError } from 'yaml';
+import type { ScalarTag, YAMLError } from 'yaml';
+import type { StringifyContext } from 'yaml/util';
 import type { PluginOptions, PreprocessState } from '../types/index.d.ts';
 import { printers as prettierPrinters } from 'prettier/plugins/yaml';
-import { parseAllDocuments, Scalar, visit } from 'yaml';
+import { isMap, parseAllDocuments, parseDocument, Scalar, visit } from 'yaml';
 import { stringTag } from 'yaml/util';
 import compareYAMLKeys from '../compare-yaml-keys/index.ts';
 
+// Read every scalar as a string with the failsafe schema. The `yaml` writer
+// already quotes strings that would otherwise resolve to a different type.
+// Allow duplicate keys because the placeholder can match the key under test.
+const READ_BACK_OPTIONS = { schema: 'failsafe', uniqueKeys: false } as const;
+
 const YAML_PRAGMA_PREFIX = prettierPrinters.yaml.insertPragma?.('') ?? '';
+
+type TagStringifier = NonNullable<ScalarTag['stringify']>;
 
 /**
  * Captures the input for cursor offsets, formatting ranges, and diagnostics.
@@ -44,6 +52,9 @@ export default function preprocessYAML(
 		return text;
 	}
 
+	// Keep each string’s source style in case the new style changes its value.
+	const sourceTypes = new Map<Scalar, Scalar.Type | undefined>();
+
 	const documents = parseAllDocuments(text, {
 		customTags: (tags) =>
 			tags.map((tag) => {
@@ -51,39 +62,12 @@ export default function preprocessYAML(
 					return tag;
 				}
 
-				const { stringify } = tag;
-
-				// The YAML 1.1 merge tag writes plain `<<`. Use the string
-				// writer for quoted keys and other non-plain strings.
-				if (tag.tag === 'tag:yaml.org,2002:merge') {
-					return {
-						...tag,
-						stringify: (...args: Parameters<typeof stringify>) =>
-							typeof args[0].value === 'string' &&
-							args[0].type !== Scalar.PLAIN
-								? stringTag.stringify!(...args)
-								: stringify(...args),
-					};
-				}
-
-				// Preserve the source spelling because writing the parsed
-				// values can round numbers and convert timestamps to UTC.
-				if (
-					![
-						'tag:yaml.org,2002:float',
-						'tag:yaml.org,2002:int',
-						'tag:yaml.org,2002:timestamp',
-					].includes(tag.tag)
-				) {
-					return tag;
-				}
-
 				return {
 					...tag,
-					stringify: (...args: Parameters<typeof stringify>) =>
-						typeof args[0].value === 'string'
-							? stringTag.stringify!(...args)
-							: (args[0].source ?? stringify(...args)),
+					stringify: keepReadableStyle(
+						getStringifier(tag, tag.stringify),
+						sourceTypes
+					),
 				};
 			}),
 		// Compare numeric keys by source text to avoid rounding errors.
@@ -166,6 +150,8 @@ export default function preprocessYAML(
 				return;
 			}
 
+			sourceTypes.set(node, type);
+
 			if (isKey) {
 				if (value === '<<' && !node.tag) {
 					node.type = type === PLAIN ? PLAIN : QUOTE_DOUBLE;
@@ -227,6 +213,140 @@ export default function preprocessYAML(
 			})
 		)
 		.join('');
+}
+
+/**
+ * Selects the writer for `<<` strings, numbers, and timestamps. Other scalars
+ * use their tag’s own writer.
+ */
+function getStringifier(
+	{ tag }: ScalarTag,
+	stringify: TagStringifier
+): TagStringifier {
+	// The YAML 1.1 merge tag writes plain `<<`. Use the string writer for
+	// quoted keys and other non-plain strings.
+	if (tag === 'tag:yaml.org,2002:merge') {
+		return (...args) =>
+			typeof args[0].value === 'string' && args[0].type !== Scalar.PLAIN
+				? stringTag.stringify!(...args)
+				: stringify(...args);
+	}
+
+	// Preserve the source spelling because writing the parsed values can round
+	// numbers and convert timestamps to UTC.
+	if (
+		[
+			'tag:yaml.org,2002:float',
+			'tag:yaml.org,2002:int',
+			'tag:yaml.org,2002:timestamp',
+		].includes(tag)
+	) {
+		return (...args) =>
+			typeof args[0].value === 'string'
+				? stringTag.stringify!(...args)
+				: (args[0].source ?? stringify(...args));
+	}
+
+	return stringify;
+}
+
+/**
+ * Wraps a tag writer so a string keeps its source style unless the new text
+ * parses as the same string.
+ */
+function keepReadableStyle(
+	stringify: TagStringifier,
+	sourceTypes: Map<Scalar, Scalar.Type | undefined>
+): TagStringifier {
+	return (item, ctx, onComment, onChompKeep) => {
+		if (!sourceTypes.has(item) || sourceTypes.get(item) === item.type) {
+			return stringify(item, ctx, onComment, onChompKeep);
+		}
+
+		// Notify the caller about header comments and preserved line breaks
+		// only if the new output passes the check.
+		const callbacks: Array<() => void> = [];
+		const defer = (callback?: () => void) =>
+			callback && (() => callbacks.push(callback));
+
+		const text = stringify(item, ctx, defer(onComment), defer(onChompKeep));
+
+		if (readsBack(text, item, ctx)) {
+			for (const callback of callbacks) {
+				callback();
+			}
+
+			return text;
+		}
+
+		item.type = sourceTypes.get(item);
+
+		return stringify(item, ctx, onComment, onChompKeep);
+	};
+}
+
+/**
+ * Checks whether the scalar still parses as the original string in context. The
+ * sample accounts for indentation, flow style, and implicit keys.
+ */
+function readsBack(
+	text: string,
+	item: Scalar,
+	{ doc, implicitKey, indent, inFlow }: StringifyContext
+): boolean {
+	let source: string;
+	let expectedValues: unknown[];
+
+	// Preserve the document start marker so the parser knows whether a leading
+	// byte order mark belongs to the scalar.
+	const documentStart = doc.directives!.docStart ? '---\n' : '';
+
+	if (!indent) {
+		source = `${documentStart}${text}`;
+		expectedValues = [item.value];
+	} else if (inFlow) {
+		source = implicitKey ? `{ ${text}: _ }` : `[ ${text} ]`;
+		expectedValues = implicitKey ? [item.value, '_'] : [item.value];
+	} else {
+		// Put the text in a mapping indented one step less than the text,
+		// matching where `yaml` writes it.
+		let prefix = documentStart;
+		let prefixValues: string[] = [];
+
+		if (indent.length > 2) {
+			prefix = `_:\n${' '.repeat(indent.length - 2)}`;
+			prefixValues = ['_'];
+		} else if (
+			implicitKey &&
+			!(isMap(doc.contents) && doc.contents.items[0]?.key === item)
+		) {
+			// Only the first key of a top-level mapping can start the document.
+			prefix = '_: _\n';
+			prefixValues = ['_', '_'];
+		}
+
+		source = implicitKey ? `${prefix}${text}: _` : `${prefix}_: ${text}`;
+		expectedValues = implicitKey
+			? [...prefixValues, item.value, '_']
+			: [...prefixValues, '_', item.value];
+	}
+
+	// Include the document’s final line break in case the block scalar
+	// preserves trailing line breaks.
+	const document = parseDocument(`${source}\n`, READ_BACK_OPTIONS);
+	const values: unknown[] = [];
+
+	visit(document, {
+		Scalar(_key, node) {
+			values.push(node.value);
+		},
+	});
+
+	return (
+		document.errors.length === 0 &&
+		values.length === expectedValues.length &&
+		values.every((readValue, index) => readValue === expectedValues[index])
+	);
 }
 
 /**
