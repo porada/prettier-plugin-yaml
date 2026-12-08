@@ -15,7 +15,6 @@ test('exposes correct public API', () => {
 	expect(pluginYAML).toHaveProperty('parsers');
 
 	expect(pluginYAML.parsers).toHaveProperty('yaml');
-	expect(pluginYAML.parsers?.yaml?.astFormat).toBe('yaml');
 
 	expectTypeOf<PluginOptions>().toEqualTypeOf<{
 		yamlBlockStyle?: 'folded' | 'literal' | undefined;

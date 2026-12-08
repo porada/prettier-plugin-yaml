@@ -45,6 +45,8 @@ When a collection keeps its flow style or `yamlCollectionStyle: 'flow'` converts
 
 Duplicate keys that resolve to timestamps or binary data can pass the uniqueness check. Each occurrence resolves to a separate object, and the key comparison tests those objects by identity. The same keys pass with `yaml` alone.
 
+See [Scalar Spelling](#scalar-spelling) for how `yaml` rewrites explicit timestamps in the default YAML 1.2 schema.
+
 ## Scalar Spelling
 
 The plugin writes numbers from their source text. Writing the parsed JavaScript number can round a large integer or lose precision in a decimal.
@@ -52,3 +54,11 @@ The plugin writes numbers from their source text. Writing the parsed JavaScript 
 Key quoting options leave a plain, untagged `<<` key unquoted in every YAML version, even with a matching pattern. Many YAML consumers still apply the merge, and quoting the key would disable it for them. The `yaml` library resolves the key to a string in its default YAML 1.2 schema and to a merge symbol in the YAML 1.1 schema.
 
 In the YAML 1.1 schema, `yaml` writes an untagged `<<` string in plain style even when the plugin has chosen another style. The plugin keeps quotes around an untagged key spelled `"<<"` or `'<<'` so it cannot become a merge. An untagged `<<` string value follows the usual style rules. Unnecessary quotes come off by default, value quoting options can request them, and a folded or literal block can keep its style.
+
+In the YAML 1.1 schema, the plugin writes both implicit and explicitly tagged timestamps from their source text. This schema can carry over from an earlier document in a stream. In the default YAML 1.2 schema, untagged date-like text stays a string, and `yaml` can rewrite an explicit `!!timestamp` in UTC and discard fractional digits beyond milliseconds.
+
+### String Representation
+
+For `yamlQuoteKeysMatching` and `yamlQuoteValuesMatching`, the string representation of a number or timestamp is its source text. When a quoting option converts one to a string, it writes that same text. Converting a parsed timestamp to a JavaScript date string would make the result depend on the local time zone.
+
+Booleans and null use `true`, `false`, and `null` for both matching and quoting. This lets the [README’s boolean and null example](../README.md#how-do-i-automatically-quote-integer-values) match spellings such as `True` and `~`.

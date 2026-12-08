@@ -446,6 +446,20 @@ qux: 9007199254740993:00
 	expect(output).toBe(input);
 });
 
+test('preserves timestamp spelling in YAML 1.1 documents', () => {
+	const input = `%YAML 1.1
+---
+foo: 2001-12-14t21:59:43.10-05:00
+bar: 2001-12-14T21:59:43.123456789Z
+2001-12-14 21:59:43.10 -5: baz
+qux: !!timestamp 2001-12-14t21:59:43.10-05:00
+`;
+
+	const output = preprocess(input);
+
+	expect(output).toBe(input);
+});
+
 test('preserves numeric precision when quoting keys and values', () => {
 	const input = '9007199254740993: 0.1234567890123456789\n';
 	const options = {
@@ -492,6 +506,84 @@ test('preserves numeric precision when quoting keys and values', () => {
 		)
 	).toBe(outputs.yamlQuoteValuesMatching);
 });
+
+test.each([
+	{ yamlQuoteValuesMatching: '^\\d' },
+	{ yamlQuoteValuesMatching: '2001' },
+] as const)(
+	'quotes timestamp values in YAML 1.1 documents by their source text',
+	(options) => {
+		const input = `%YAML 1.1
+---
+foo: 2001-12-14
+`;
+		const expectedOutput = `%YAML 1.1
+---
+foo: "2001-12-14"
+`;
+		const output = preprocess(input, options);
+
+		expect(output).toBe(expectedOutput);
+		expect(preprocess(output, options)).toBe(output);
+	}
+);
+
+test.each([
+	{ yamlQuoteKeys: true },
+	{ yamlQuoteKeysMatching: '^2001' },
+] as const)(
+	'quotes timestamp keys in YAML 1.1 documents by their source text',
+	(options) => {
+		const input = `%YAML 1.1
+---
+2001-12-14t21:59:43.10-05:00: foo
+`;
+		const expectedOutput = `%YAML 1.1
+---
+"2001-12-14t21:59:43.10-05:00": foo
+`;
+		const output = preprocess(input, options);
+
+		expect(output).toBe(expectedOutput);
+		expect(preprocess(output, options)).toBe(output);
+	}
+);
+
+test.each([
+	{
+		input: `foo: True
+bar: ~
+baz: NULL
+qux:
+`,
+		output: `foo: "true"
+bar: "null"
+baz: "null"
+qux: "null"
+`,
+	},
+	{
+		input: `%YAML 1.1
+---
+foo: yes
+bar: Off
+`,
+		output: `%YAML 1.1
+---
+foo: "true"
+bar: "false"
+`,
+	},
+])(
+	'matches boolean and null values as `true`, `false`, or `null`',
+	({ input, output: expectedOutput }) => {
+		const options = { yamlQuoteValuesMatching: '^(true|false|null)$' };
+		const output = preprocess(input, options);
+
+		expect(output).toBe(expectedOutput);
+		expect(preprocess(output, options)).toBe(output);
+	}
+);
 
 test('rejects duplicate mapping keys', () => {
 	expect(() =>

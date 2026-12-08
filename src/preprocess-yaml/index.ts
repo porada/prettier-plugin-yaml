@@ -66,11 +66,13 @@ export default function preprocessYAML(
 					};
 				}
 
-				// Keep the original numeric spelling to avoid rounding.
+				// Preserve the source spelling because writing the parsed
+				// values can round numbers and convert timestamps to UTC.
 				if (
 					![
 						'tag:yaml.org,2002:float',
 						'tag:yaml.org,2002:int',
+						'tag:yaml.org,2002:timestamp',
 					].includes(tag.tag)
 				) {
 					return tag;
@@ -131,8 +133,12 @@ export default function preprocessYAML(
 	const scalarVisitor: Parameters<typeof visit>[1] = {
 		Scalar(key, node) {
 			const { type, value } = node;
+
+			// Match and quote numbers and timestamps by their source text to
+			// preserve numeric precision and avoid local time zone conversions.
 			const stringValue =
-				typeof value === 'number' && node.source !== undefined
+				(typeof value === 'number' || value instanceof Date) &&
+				node.source !== undefined
 					? node.source
 					: String(value);
 
