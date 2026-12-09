@@ -3,7 +3,14 @@ import type { Node, ScalarTag, YAMLError } from 'yaml';
 import type { StringifyContext } from 'yaml/util';
 import type { PluginOptions, PreprocessState } from '../types/index.d.ts';
 import { printers as prettierPrinters } from 'prettier/plugins/yaml';
-import { isMap, parseAllDocuments, parseDocument, Scalar, visit } from 'yaml';
+import {
+	isCollection,
+	isMap,
+	parseAllDocuments,
+	parseDocument,
+	Scalar,
+	visit,
+} from 'yaml';
 import { stringTag } from 'yaml/util';
 import compareYAMLKeys from '../compare-yaml-keys/index.ts';
 
@@ -203,10 +210,16 @@ export default function preprocessYAML(
 				return;
 			}
 
+			// A scalar at the document root can use block style even when
+			// collections use flow style.
+			const isInFlowCollection =
+				yamlCollectionStyle === 'flow' &&
+				path.some((ancestor) => isCollection(ancestor));
+
 			if (type === BLOCK_FOLDED || type === BLOCK_LITERAL) {
 				if (yamlQuoteValues) {
 					node.type = QUOTE_DOUBLE;
-				} else if (yamlCollectionStyle === 'flow') {
+				} else if (isInFlowCollection) {
 					node.type = PLAIN;
 				}
 
@@ -217,7 +230,7 @@ export default function preprocessYAML(
 				node.type = QUOTE_DOUBLE;
 			} else if (
 				yamlBlockStyle &&
-				yamlCollectionStyle !== 'flow' &&
+				!isInFlowCollection &&
 				value.includes('\n')
 			) {
 				node.type =
@@ -240,9 +253,12 @@ export default function preprocessYAML(
 		.map((document) =>
 			document.toString({
 				...(yamlBlockStyle && { blockQuote: yamlBlockStyle }),
-				...(yamlCollectionStyle && {
-					collectionStyle: yamlCollectionStyle,
-				}),
+				// With `collectionStyle: 'flow'`, `yaml` would quote a block
+				// scalar at the document root.
+				...(yamlCollectionStyle &&
+					isCollection(document.contents) && {
+						collectionStyle: yamlCollectionStyle,
+					}),
 				lineWidth: 0,
 				singleQuote,
 			})

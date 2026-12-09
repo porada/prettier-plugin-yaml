@@ -61,7 +61,7 @@ When `yaml` writes a folded or literal key in a block mapping as an explicit pla
 
 In multi-line plain or quoted scalars, Prettier can strip whitespace that YAML preserves but JavaScript’s `trim()` removes. It does so immediately before an internal line break or after the next line’s indentation.
 
-Quote removal can expose an escaped `\n` as a physical break in plain style at any length. `yamlCollectionStyle: 'flow'` can also convert a block scalar to plain style. In double-quoted output, as with `yamlQuoteValues`, `yaml` can expand a non-final `\n` outside implicit keys once `JSON.stringify(value).length` reaches 40 UTF-16 code units.
+Quote removal can expose an escaped `\n` as a physical break in plain style at any length. Inside a collection, `yamlCollectionStyle: 'flow'` can also convert a block scalar to plain style. In double-quoted output, as with `yamlQuoteValues`, `yaml` can expand a non-final `\n` outside implicit keys once `JSON.stringify(value).length` reaches 40 UTF-16 code units.
 
 ### YAML Round Trip
 

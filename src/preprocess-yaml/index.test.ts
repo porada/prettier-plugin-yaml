@@ -222,6 +222,44 @@ test('supports `yamlBlockStyle` with plain multi-line values', () => {
 	expect(preprocess(outputs.literal, options.literal)).toBe(outputs.literal);
 });
 
+test('keeps block scalars at the document root with flow `yamlCollectionStyle`', () => {
+	const input = '|-\n  foo\u00A0\n  bar\n---\nbaz: |-\n  qux\n';
+	const options = { yamlCollectionStyle: 'flow' } as const;
+	const output = preprocess(input, options);
+
+	expect(output).toBe('|-\nfoo\u00A0\nbar\n---\n{ baz: qux }\n');
+	expect(preprocess(output, options)).toBe(output);
+});
+
+test('supports `yamlBlockStyle` at the document root with flow `yamlCollectionStyle`', () => {
+	const input = '"foo\\nbar"\n';
+	const options = {
+		folded: { yamlBlockStyle: 'folded', yamlCollectionStyle: 'flow' },
+		literal: { yamlBlockStyle: 'literal', yamlCollectionStyle: 'flow' },
+	} as const;
+
+	const outputs = {
+		folded: preprocess(input, options.folded),
+		literal: preprocess(input, options.literal),
+	};
+
+	expect(outputs).toMatchInlineSnapshot(`
+		{
+		  "folded": ">-
+		foo
+
+		bar
+		",
+		  "literal": "|-
+		foo
+		bar
+		",
+		}
+	`);
+	expect(preprocess(outputs.folded, options.folded)).toBe(outputs.folded);
+	expect(preprocess(outputs.literal, options.literal)).toBe(outputs.literal);
+});
+
 test('supports `yamlQuoteKeys` with non-string keys', () => {
 	const input = `0: foo
 true: bar
