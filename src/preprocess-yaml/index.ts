@@ -259,6 +259,10 @@ export default function preprocessYAML(
 					isCollection(document.contents) && {
 						collectionStyle: yamlCollectionStyle,
 					}),
+				// Keep line breaks escaped in double-quoted strings. Prettier
+				// can trim an escaped space at a physical line ending and
+				// change the string’s value.
+				doubleQuotedMinMultiLineLength: Number.MAX_SAFE_INTEGER,
 				lineWidth: 0,
 				singleQuote,
 			})

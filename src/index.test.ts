@@ -924,6 +924,32 @@ test.each([
 );
 
 test.each([
+	{
+		input: 'foo: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \\nbar"\n',
+		output: 'foo: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\ \\nbar"\n',
+	},
+	{
+		input: 'foo: "Prettier keeps this sentence on one line \\nbar"\n',
+		output: 'foo: "Prettier keeps this sentence on one line\\ \\nbar"\n',
+	},
+])(
+	'preserves a space before `\\n` in a long double-quoted string',
+	async ({ input, output: expectedOutput }) => {
+		const options = {
+			parser: 'yaml' as const,
+			plugins: [pluginYAML],
+			yamlQuoteValues: true,
+		};
+
+		const output = await format(input, options);
+
+		expect(output).toBe(expectedOutput);
+		await expect(format(output, options)).resolves.toBe(output);
+		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
+	}
+);
+
+test.each([
 	{ input: '"\\uFEFFfoo": bar\n', output: '"\uFEFFfoo": bar\n' },
 	{ input: '"\\uFEFF"\n', output: '"\uFEFF"\n' },
 ])(
