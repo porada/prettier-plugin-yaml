@@ -136,17 +136,14 @@ test('supports empty quote matching patterns', () => {
 test.each([
 	{ yamlQuoteKeys: true },
 	{ yamlQuoteKeysMatching: '^<<$' },
-] as const)('quotes explicitly tagged string merge-like keys', (options) => {
-	const input = '!!str <<: foo\n';
-	const expectedOutput = '!!str "<<": foo\n';
-	const output = preprocess(input, options);
+] as const)(
+	'keeps `!!str <<` keys plain without a YAML directive',
+	(options) => {
+		const input = '!!str <<: foo\n';
 
-	expect(output).toBe(expectedOutput);
-	expect(preprocess(output, options)).toBe(output);
-	expect(parseDocument(output).toJS({ mapAsMap: true })).toStrictEqual(
-		parseDocument(input).toJS({ mapAsMap: true })
-	);
-});
+		expect(preprocess(input, options)).toBe(input);
+	}
+);
 
 test('prefers `yamlQuoteValues` and flow `yamlCollectionStyle` over `yamlBlockStyle`', () => {
 	const input = `foo: |-
@@ -998,6 +995,71 @@ qux:
 		);
 	}
 );
+
+test.each([
+	{
+		options: { yamlQuoteKeys: true },
+		output: `%YAML 1.1
+---
+"foo": &foo
+  "bar": baz
+"qux":
+  !custom <<: *foo
+`,
+	},
+	{
+		options: { yamlQuoteKeysMatching: '^<<$' },
+		output: `%YAML 1.1
+---
+foo: &foo
+  bar: baz
+qux:
+  !custom <<: *foo
+`,
+	},
+] as const)(
+	'preserves tagged merge keys in YAML 1.1 documents with key quoting options',
+	({ options, output: expectedOutput }) => {
+		const input = `%YAML 1.1
+---
+foo: &foo
+  bar: baz
+qux:
+  !custom <<: *foo
+`;
+		const output = preprocess(input, options);
+
+		expect(output).toBe(expectedOutput);
+		expect(preprocess(output, options)).toBe(output);
+		expect(parseDocument(output).toJS()).toStrictEqual(
+			parseDocument(input).toJS()
+		);
+	}
+);
+
+test('keeps tagged `<<` keys quoted in YAML 1.1 documents', () => {
+	const input = `%YAML 1.1
+---
+foo:
+  !custom "<<": bar
+baz:
+  !custom '<<': qux
+`;
+	const expectedOutput = `%YAML 1.1
+---
+foo:
+  !custom "<<": bar
+baz:
+  !custom "<<": qux
+`;
+	const output = preprocess(input);
+
+	expect(output).toBe(expectedOutput);
+	expect(preprocess(output)).toBe(output);
+	expect(parseDocument(output).toJS()).toStrictEqual(
+		parseDocument(input).toJS()
+	);
+});
 
 test.each([
 	{ documentStart: '%YAML 1.1\n---\n', place: 'in YAML 1.1 documents' },

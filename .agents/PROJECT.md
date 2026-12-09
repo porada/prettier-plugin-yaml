@@ -77,9 +77,9 @@ See [Scalar Spelling](#scalar-spelling) for how `yaml` rewrites explicit timesta
 
 The plugin writes numbers from their source text. Writing the parsed JavaScript number can round a large integer or lose precision in a decimal.
 
-Key quoting options leave a plain, untagged `<<` key unquoted in every YAML version, even with a matching pattern. Many YAML consumers still apply the merge, and quoting the key would disable it for them. The `yaml` library resolves the key to a string in its default YAML 1.2 schema and to a merge symbol in the YAML 1.1 schema.
+For a string key spelled `<<`, the plugin requests plain style if the key was plain and quotes otherwise, regardless of tag or key quoting options. In YAML 1.1, `yaml` applies a merge when a plain `<<` key resolves to the string `<<` or the merge symbol. Without a tag, a plain `<<` key resolves to a merge symbol in YAML 1.1 and to a string in the default YAML 1.2 schema. Some consumers honor plain `<<` as a merge key even in YAML 1.2, and quoting the key disables that merge.
 
-In the YAML 1.1 schema, `yaml` writes an untagged `<<` string in plain style even when the plugin has chosen another style. The plugin keeps quotes around an untagged key spelled `"<<"` or `'<<'` so it cannot become a merge. An untagged `<<` string value follows the usual style rules. Unnecessary quotes come off by default, value quoting options can request them, and a folded or literal block can keep its style.
+The YAML 1.1 merge writer emits plain `<<` even for strings, so the plugin uses the string writer when it selects a non-plain style for them. The stock `!!str` writer still quotes a plain `!!str <<` key in YAML 1.1. An untagged `<<` string value follows the usual style rules. Unnecessary quotes come off by default, value quoting options can request them, and a folded or literal block can keep its style.
 
 In the YAML 1.1 schema, the plugin writes both implicit and explicitly tagged timestamps from their source text. This schema can carry over from an earlier document in a stream. In the default YAML 1.2 schema, untagged date-like text stays a string, and `yaml` can rewrite an explicit `!!timestamp` in UTC and discard fractional digits beyond milliseconds.
 

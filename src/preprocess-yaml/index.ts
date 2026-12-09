@@ -195,7 +195,10 @@ export default function preprocessYAML(
 			sourceTypes.set(node, type);
 
 			if (isKey) {
-				if (value === '<<' && !node.tag) {
+				// In YAML 1.1, even a tagged `<<` key can trigger a merge when
+				// written in plain style. Request plain style only if the
+				// original key was plain.
+				if (value === '<<') {
 					node.type = type === PLAIN ? PLAIN : QUOTE_DOUBLE;
 				} else {
 					node.type =
