@@ -887,6 +887,29 @@ qux: ${tag} "# Comment"
 	}
 );
 
+test('restyles strings with a custom or unresolved built-in tag', async () => {
+	const input = '- !foo "bar\\nbaz"\n- !!int "bar\\nbaz"\n';
+	const options = {
+		parser: 'yaml' as const,
+		plugins: [pluginYAML],
+		yamlBlockStyle: 'literal' as const,
+	};
+
+	const output = await format(input, options);
+
+	expect(output).toMatchInlineSnapshot(`
+		"- !foo |-
+		  bar
+		  baz
+		- !!int |-
+		  bar
+		  baz
+		"
+	`);
+	await expect(format(output, options)).resolves.toBe(output);
+	expect(parseYAML(output)).toStrictEqual(parseYAML(input));
+});
+
 test('keeps quotes when a line in a multi-line string ends with a colon', async () => {
 	const input = 'message: "Error:\\nsomething failed"\n';
 
@@ -1029,6 +1052,63 @@ test.each([
 		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
 	}
 );
+
+test('applies `yamlQuoteKeys` to block scalar keys even when `yamlBlockStyle` is set', async () => {
+	const input = `? >-
+  foo
+  bar
+: |-
+  baz
+  qux
+? |-
+  foo
+  bar
+: baz
+`;
+	const options = {
+		default: {
+			parser: 'yaml' as const,
+			plugins: [pluginYAML],
+			yamlBlockStyle: 'folded' as const,
+		},
+		yamlQuoteKeys: {
+			parser: 'yaml' as const,
+			plugins: [pluginYAML],
+			yamlBlockStyle: 'folded' as const,
+			yamlQuoteKeys: true,
+		},
+	};
+
+	const outputs = {
+		default: await format(input, options.default),
+		yamlQuoteKeys: await format(input, options.yamlQuoteKeys),
+	};
+
+	expect(outputs).toMatchInlineSnapshot(`
+		{
+		  "default": "foo bar: >-
+		  baz
+
+		  qux
+		"foo\\nbar": baz
+		",
+		  "yamlQuoteKeys": ""foo bar": >-
+		  baz
+
+		  qux
+		"foo\\nbar": baz
+		",
+		}
+	`);
+	await expect(format(outputs.default, options.default)).resolves.toBe(
+		outputs.default
+	);
+	await expect(
+		format(outputs.yamlQuoteKeys, options.yamlQuoteKeys)
+	).resolves.toBe(outputs.yamlQuoteKeys);
+	expect(parseYAML(outputs.default)).toStrictEqual(parseYAML(input));
+	expect(parseYAML(outputs.yamlQuoteKeys)).toStrictEqual(parseYAML(input));
+});
 
 test('formats output from other plugins’ parser hooks', async () => {
 	const testPlugin: Plugin = {
