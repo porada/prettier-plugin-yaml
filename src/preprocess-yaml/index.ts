@@ -252,6 +252,16 @@ export default function preprocessYAML(
 		return text;
 	}
 
+	// `yaml` writes documents separately. A later document’s directives require
+	// a `...` marker at the end of the preceding document.
+	for (const [index, document] of documents.entries()) {
+		const previousDocument = documents[index - 1];
+
+		if (previousDocument && document.directives.toString(document)) {
+			previousDocument.directives.docEnd = true;
+		}
+	}
+
 	return documents
 		.map((document) =>
 			document.toString({

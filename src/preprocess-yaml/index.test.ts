@@ -438,6 +438,37 @@ qux: !!int "# Comment"
 	expect(preprocess(intInput, options)).toBe(intInput);
 });
 
+test.each([
+	{
+		document: 'a plain scalar document',
+		input: '%YAML 1.1\n---\nfoo\n---\nbar\n',
+		output: '%YAML 1.1\n---\nfoo\n...\n%YAML 1.1\n---\nbar\n',
+	},
+	{
+		document: 'a mapping document',
+		input: '%YAML 1.1\n---\nfoo: bar\n---\nbaz: qux\n',
+		output: '%YAML 1.1\n---\nfoo: bar\n...\n%YAML 1.1\n---\nbaz: qux\n',
+	},
+	{
+		document: 'a sequence document',
+		input: '%YAML 1.1\n---\n- foo\n---\n- bar\n',
+		output: '%YAML 1.1\n---\n- foo\n...\n%YAML 1.1\n---\n- bar\n',
+	},
+])(
+	'ends $document before the next document’s directives',
+	({ input, output: expectedOutput }) => {
+		const output = preprocess(input);
+
+		expect(output).toBe(expectedOutput);
+		expect(preprocess(output)).toBe(output);
+		expect(
+			parseAllDocuments(output).map((document) => document.toJS())
+		).toStrictEqual(
+			parseAllDocuments(input).map((document) => document.toJS())
+		);
+	}
+);
+
 test('preserves numeric precision in YAML 1.1 documents', () => {
 	const input = `%YAML 1.1
 ---

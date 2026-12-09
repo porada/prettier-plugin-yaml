@@ -81,7 +81,7 @@ For a string key spelled `<<`, the plugin requests plain style if the key was pl
 
 The YAML 1.1 merge writer emits plain `<<` even for strings, so the plugin uses the string writer when it selects a non-plain style for them. The stock `!!str` writer still quotes a plain `!!str <<` key in YAML 1.1. An untagged `<<` string value follows the usual style rules. Unnecessary quotes come off by default, value quoting options can request them, and a folded or literal block can keep its style.
 
-In the YAML 1.1 schema, the plugin writes both implicit and explicitly tagged timestamps from their source text. This schema can carry over from an earlier document in a stream. In the default YAML 1.2 schema, untagged date-like text stays a string, and `yaml` can rewrite an explicit `!!timestamp` in UTC and discard fractional digits beyond milliseconds.
+In the YAML 1.1 schema, the plugin writes both implicit and explicitly tagged timestamps from their source text. When the schema carries forward in a stream, `yaml` repeats the `%YAML 1.1` directive on later documents. The plugin ends the preceding document with the required `...` marker before any later directives. In the default YAML 1.2 schema, untagged date-like text stays a string, and `yaml` can rewrite an explicit `!!timestamp` in UTC and discard fractional digits beyond milliseconds.
 
 ### String Representation
 
