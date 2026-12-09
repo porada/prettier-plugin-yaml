@@ -15,21 +15,12 @@ minimumReleaseAgeExclude:
   - prettier
 
 overrides:
+  eslint:peer: '-'
   prettier-plugin-yaml: link:.
   vite-plus>oxfmt: '-'
-  vite-plus>oxlint: latest
+  vite-plus>oxlint: 1.96.0
   vite-plus>tsrs: latest
-
-peerDependencyRules:
-  allowAny:
-    - typescript
-  ignoreMissing:
-    - eslint
-    - vitest
 
 strictPeerDependencies: true
 
 trustPolicy: no-downgrade
-
-trustPolicyExclude:
-  - tsrs
