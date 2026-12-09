@@ -89,35 +89,6 @@ baz: qux
 	expect(preprocess(input, { yamlQuoteValues: true })).toBe(input);
 });
 
-test('respects `rangeStart` and `rangeEnd` without a native pragma inserter', async () => {
-	const input = 'foo: bar\n';
-
-	vi.resetModules();
-	vi.doMock('prettier/plugins/yaml', () => ({
-		printers: { yaml: {} },
-	}));
-
-	try {
-		const { createPreprocessState: createState } =
-			await import('./index.ts');
-
-		expect(
-			createState(input, {
-				insertPragma: true,
-				rangeEnd: input.length,
-				rangeStart: 0,
-			} as unknown as ParserOptions)
-		).toStrictEqual({
-			mayHaveInsertedPragma: false,
-			preserveSourcePositions: false,
-			sourceText: input,
-		});
-	} finally {
-		vi.doUnmock('prettier/plugins/yaml');
-		vi.resetModules();
-	}
-});
-
 test('supports empty quote matching patterns', () => {
 	const input = 'foo: bar\n';
 	const options = {

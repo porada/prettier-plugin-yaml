@@ -19,7 +19,7 @@ import compareYAMLKeys from '../compare-yaml-keys/index.ts';
 // Allow duplicate keys because the placeholder can match the key under test.
 const READ_BACK_OPTIONS = { schema: 'failsafe', uniqueKeys: false } as const;
 
-const YAML_PRAGMA_PREFIX = prettierPrinters.yaml.insertPragma?.('') ?? '';
+const YAML_PRAGMA_PREFIX = prettierPrinters.yaml.insertPragma!('');
 
 type TagStringifier = NonNullable<ScalarTag['stringify']>;
 
@@ -477,9 +477,8 @@ function detectInsertedPragma(
 		!requirePragma &&
 		rangeStart === 0 &&
 		typeof rangeEnd === 'number' &&
-		YAML_PRAGMA_PREFIX.length > 0 &&
 		sourceWithoutPragma.length === rangeEnd &&
-		prettierPrinters.yaml.insertPragma?.(sourceWithoutPragma) === text
+		prettierPrinters.yaml.insertPragma!(sourceWithoutPragma) === text
 	);
 }
 
