@@ -1,5 +1,5 @@
 import type { ParserOptions, Printer } from 'prettier';
-import type { ScalarTag, YAMLError } from 'yaml';
+import type { Node, ScalarTag, YAMLError } from 'yaml';
 import type { StringifyContext } from 'yaml/util';
 import type { PluginOptions, PreprocessState } from '../types/index.d.ts';
 import { printers as prettierPrinters } from 'prettier/plugins/yaml';
@@ -115,6 +115,30 @@ export default function preprocessYAML(
 	}
 
 	const scalarVisitor: Parameters<typeof visit>[1] = {
+		// An omitted value has no scalar node. If the pattern matches `null`,
+		// add a node to quote the value. Skip members of `!!set` mappings.
+		Pair(_key, pair, path) {
+			const collection = path.at(-1);
+
+			if (
+				pair.value !== null ||
+				!isMatchedValue(null) ||
+				(isMap(collection) &&
+					collection.tag === 'tag:yaml.org,2002:set')
+			) {
+				return;
+			}
+
+			const key = pair.key as Node;
+			const value = new Scalar(null);
+
+			// Keep a comment after the key on the value’s line, where `yaml`
+			// places it for a written empty value. Otherwise, the comment can
+			// move before the value on the next pass.
+			value.comment = key.comment;
+			key.comment = undefined;
+			pair.value = value;
+		},
 		Scalar(key, node, path) {
 			const { type, value } = node;
 

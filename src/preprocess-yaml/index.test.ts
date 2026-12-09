@@ -586,6 +586,30 @@ bar: "false"
 );
 
 test.each([
+	{ input: '? foo\n', output: 'foo: "null"\n' },
+	{ input: '{ foo }\n', output: '{ foo: "null" }\n' },
+	{ input: '!!omap\n- ? foo\n', output: '!!omap\n- foo: "null"\n' },
+	{ input: '!!pairs\n- ? foo\n', output: '!!pairs\n- foo: "null"\n' },
+	{
+		input: '? foo # Comment\nbar: baz\n',
+		output: 'foo: "null" # Comment\nbar: baz\n',
+	},
+])('matches omitted values as `null`', ({ input, output: expectedOutput }) => {
+	const options = { yamlQuoteValuesMatching: '^(true|false|null)$' };
+	const output = preprocess(input, options);
+
+	expect(output).toBe(expectedOutput);
+	expect(preprocess(output, options)).toBe(output);
+});
+
+test('leaves omitted values unquoted unless the pattern matches `null`', () => {
+	expect(preprocess('? foo\n')).toBe('? foo\n');
+	expect(preprocess('{ foo }\n', { yamlQuoteValuesMatching: '^foo$' })).toBe(
+		'{ foo }\n'
+	);
+});
+
+test.each([
 	{
 		input: 'foo: !!set\n  a: null\n  b: ~\nbar: null\n',
 		output: 'foo: !!set\n  ? a\n  ? b\nbar: "null"\n',
@@ -597,6 +621,10 @@ test.each([
 	{
 		input: 'foo: !!set { a: null }\nbar: { baz: null }\n',
 		output: 'foo: !!set { a }\nbar: { baz: "null" }\n',
+	},
+	{
+		input: 'foo: !!set\n  ? a # Comment\nbar:\n  ? b\n',
+		output: 'foo: !!set\n  ? a # Comment\nbar:\n  b: "null"\n',
 	},
 ])(
 	'leaves `!!set` values unquoted when the pattern matches `null`',
