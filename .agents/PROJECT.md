@@ -74,6 +74,8 @@ If a string key or value contains `U+FEFF`, `U+FFFE`, or `U+FFFF`, the plugin ne
 
 In scalar content, YAML allows a raw `U+FEFF` only inside quotes. `U+FFFE` and `U+FFFF` fall outside YAML’s printable character set. Writing either character unescaped, even inside quotes, is a fault in `yaml`.
 
+For string keys and values that contain none of these three characters, the plugin requests double quotes if a line feed (`\n`) in the parsed value immediately precedes or follows a whitespace character. Here, whitespace means any character JavaScript’s `trim()` removes except an ASCII space, a tab (`\t`), or another line feed. Outside flow collections, the plugin keeps the source style of block scalars and honors `yamlBlockStyle` for values. Options that request double quotes take precedence.
+
 A match by `yamlQuoteKeysMatching` or `yamlQuoteValuesMatching` requests double quotes on one line even for a string that already needs quotes. When `yaml` would otherwise choose single quotes under `singleQuote: true`, Prettier keeps the matched form double-quoted if it contains an escape other than `\"`. A tab can become `\t` or a physical line break can become `\n` without changing the string.
 
 An explicitly tagged scalar follows string rules whenever `yaml` resolves it to a JavaScript string, including custom tags and unresolved built-in tags. Quoting options leave explicitly tagged non-strings in their resolved type. The plugin uses the string writer for custom-tagged strings and unresolved `!!int` and `!!float` strings.

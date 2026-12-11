@@ -23,6 +23,12 @@ const READ_BACK_OPTIONS = { schema: 'failsafe', uniqueKeys: false } as const;
 // forbids them in plain and block scalars.
 const QUOTED_ONLY_CHARACTERS = /[\uFEFF\uFFFE\uFFFF]/;
 
+// Prettier can trim whitespace beside a line feed in plain and single-quoted
+// scalars. The `yaml` writer already protects spaces and tabs with double
+// quotes or block style. Exclude line feeds themselves so blank lines alone
+// don’t force double quotes.
+const LINE_EDGE_WHITESPACE = /[^\S\t\n ]\n|\n[^\S\t\n ]/;
+
 const YAML_PRAGMA_PREFIX = prettierPrinters.yaml.insertPragma!('');
 
 type TagStringifier = NonNullable<ScalarTag['stringify']>;
@@ -219,6 +225,9 @@ export default function preprocessYAML(
 			// in plain or single-quoted scalars. With `singleQuote: true`,
 			// `yaml` can single-quote block scalars in flow collections.
 			const requiresQuotes = QUOTED_ONLY_CHARACTERS.test(value);
+			// For values outside flow collections, `yamlBlockStyle` overrides
+			// the whitespace check. `requiresQuotes` takes priority over both.
+			const hasLineEdgeWhitespace = LINE_EDGE_WHITESPACE.test(value);
 			const preservedType =
 				((type === PLAIN || type === QUOTE_SINGLE) &&
 					value.includes('\n')) ||
@@ -235,7 +244,10 @@ export default function preprocessYAML(
 				} else if (isQuoted || yamlQuoteKeys) {
 					node.type = QUOTE_DOUBLE;
 				} else {
-					node.type = requiresQuotes ? preservedType : PLAIN;
+					node.type =
+						requiresQuotes || hasLineEdgeWhitespace
+							? preservedType
+							: PLAIN;
 				}
 
 				return;
@@ -250,7 +262,10 @@ export default function preprocessYAML(
 				if (yamlQuoteValues) {
 					node.type = QUOTE_DOUBLE;
 				} else if (isInFlowCollection) {
-					node.type = requiresQuotes ? preservedType : PLAIN;
+					node.type =
+						requiresQuotes || hasLineEdgeWhitespace
+							? preservedType
+							: PLAIN;
 				}
 
 				return;
@@ -268,7 +283,7 @@ export default function preprocessYAML(
 				node.type =
 					yamlBlockStyle === 'folded' ? BLOCK_FOLDED : BLOCK_LITERAL;
 			} else {
-				node.type = PLAIN;
+				node.type = hasLineEdgeWhitespace ? preservedType : PLAIN;
 			}
 		},
 	};
