@@ -1028,45 +1028,171 @@ test.each([
 );
 
 test.each([
-	{ input: '"\\uFEFFfoo": bar\n', output: '"\uFEFFfoo": bar\n' },
-	{ input: '"\\uFEFF"\n', output: '"\uFEFF"\n' },
-])(
-	'keeps quotes on a byte order mark that starts a document',
-	async ({ input, output: expectedOutput }) => {
-		const options = {
+	{ input: '"\\uFEFFfoo": bar\n', options: {}, output: '"\uFEFFfoo": bar\n' },
+	{ input: '"\\uFEFF"\n', options: {}, output: '"\uFEFF"\n' },
+	{
+		input: 'foo: bar\n"\\uFEFFbaz": qux\n',
+		options: {},
+		output: 'foo: bar\n"\uFEFFbaz": qux\n',
+	},
+	{
+		input: '---\n"\\uFEFFfoo": bar\n',
+		options: {},
+		output: '---\n"\uFEFFfoo": bar\n',
+	},
+	{
+		input: 'foo: "bar\\n\\uFEFFbaz"\n',
+		options: {},
+		output: 'foo: "bar\\n\uFEFFbaz"\n',
+	},
+	{
+		input: 'foo: ["bar\\n\\uFEFFbaz"]\n',
+		options: {},
+		output: 'foo: ["bar\\n\uFEFFbaz"]\n',
+	},
+	{
+		input: 'foo: "bar\\n\\uFEFFbaz"\n',
+		options: { singleQuote: true },
+		output: 'foo: "bar\\n\uFEFFbaz"\n',
+	},
+	{
+		input: 'foo: "bar\\n\\uFEFFbaz"\n',
+		options: { yamlBlockStyle: 'literal' },
+		output: 'foo: "bar\\n\uFEFFbaz"\n',
+	},
+	{
+		input: 'foo: "bar\\uFFFEbaz"\n',
+		options: {},
+		output: 'foo: "bar\uFFFEbaz"\n',
+	},
+	{
+		input: '"foo\\uFFFFbar": baz\n',
+		options: {},
+		output: '"foo\uFFFFbar": baz\n',
+	},
+] as const)(
+	'keeps quotes on strings containing `U+FEFF`, `U+FFFE`, or `U+FFFF`',
+	async ({ input, options, output: expectedOutput }) => {
+		const formatOptions = {
 			parser: 'yaml' as const,
 			plugins: [pluginYAML],
+			...options,
 		};
 
-		const output = await format(input, options);
+		const output = await format(input, formatOptions);
 
 		expect(output).toBe(expectedOutput);
-		await expect(format(output, options)).resolves.toBe(output);
+		await expect(format(output, formatOptions)).resolves.toBe(output);
 		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
 	}
 );
 
 test.each([
 	{
-		input: 'foo: bar\n"\\uFEFFbaz": qux\n',
-		output: 'foo: bar\n\uFEFFbaz: qux\n',
+		input: 'foo: |-\n  bar\n  \uFEFFbaz\n',
+		options: { yamlCollectionStyle: 'flow' },
+		output: '{ foo: "bar\\n\uFEFFbaz" }\n',
 	},
-	{ input: '---\n"\\uFEFFfoo": bar\n', output: '---\n\uFEFFfoo: bar\n' },
-])(
-	'removes quotes from a byte order mark after the start of a document',
-	async ({ input, output: expectedOutput }) => {
-		const options = {
+	{
+		input: 'foo: |-\n  bar\n  \uFEFFbaz\n',
+		options: { singleQuote: true, yamlCollectionStyle: 'flow' },
+		output: '{ foo: "bar\\n\uFEFFbaz" }\n',
+	},
+	{
+		input: '? |-\n  foo\n  \uFEFFbar\n: baz\n',
+		options: { yamlCollectionStyle: 'flow' },
+		output: '{ "foo\\n\uFEFFbar": baz }\n',
+	},
+	{
+		input: '? |-\n  foo\n  \uFEFFbar\n: baz\n',
+		options: { singleQuote: true, yamlCollectionStyle: 'flow' },
+		output: '{ "foo\\n\uFEFFbar": baz }\n',
+	},
+] as const)(
+	'double-quotes block scalars with `U+FEFF` when switching to flow style',
+	async ({ input, options, output: expectedOutput }) => {
+		const formatOptions = {
 			parser: 'yaml' as const,
 			plugins: [pluginYAML],
+			...options,
 		};
 
-		const output = await format(input, options);
+		const output = await format(input, formatOptions);
 
 		expect(output).toBe(expectedOutput);
-		await expect(format(output, options)).resolves.toBe(output);
+		await expect(format(output, formatOptions)).resolves.toBe(output);
 		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
 	}
 );
+
+test.each([
+	{ options: {} },
+	{ options: { singleQuote: true } },
+	{ options: { yamlBlockStyle: 'literal' } },
+] as const)(
+	'double-quotes plain scalars whose parsed value has a line break and `U+FEFF`',
+	async ({ options }) => {
+		const input = 'foo: bar\n\n  \uFEFFbaz\n';
+		const formatOptions = {
+			parser: 'yaml' as const,
+			plugins: [pluginYAML],
+			...options,
+		};
+
+		const output = await format(input, formatOptions);
+
+		expect(output).toBe('foo: "bar\\n\uFEFFbaz"\n');
+		await expect(format(output, formatOptions)).resolves.toBe(output);
+		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
+	}
+);
+
+test.each([
+	{
+		input: "foo: 'bar\n\n  \uFEFFbaz'\n",
+		options: {},
+		output: 'foo: "bar\\n\uFEFFbaz"\n',
+	},
+	{
+		input: "foo: 'bar\n\n  \uFEFFbaz'\n",
+		options: { singleQuote: true },
+		output: 'foo: "bar\\n\uFEFFbaz"\n',
+	},
+	{
+		input: "? 'foo\n\n  \uFEFFbar'\n: baz\n",
+		options: {},
+		output: '"foo\\n\uFEFFbar": baz\n',
+	},
+	{
+		input: "? 'foo\n\n  \uFEFFbar'\n: baz\n",
+		options: { singleQuote: true },
+		output: '"foo\\n\uFEFFbar": baz\n',
+	},
+] as const)(
+	'switches from single to double quotes for a line break followed by `U+FEFF`',
+	async ({ input, options, output: expectedOutput }) => {
+		const formatOptions = {
+			parser: 'yaml' as const,
+			plugins: [pluginYAML],
+			...options,
+		};
+
+		const output = await format(input, formatOptions);
+
+		expect(output).toBe(expectedOutput);
+		await expect(format(output, formatOptions)).resolves.toBe(output);
+		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
+	}
+);
+
+test('leaves single-line plain values and literal blocks with `U+FEFF` unchanged', async () => {
+	const options = { parser: 'yaml' as const, plugins: [pluginYAML] };
+	const plainInput = 'foo: bar\uFEFFbaz\n';
+	const blockInput = 'foo: |-\n  bar\n  \uFEFFbaz\n';
+
+	await expect(format(plainInput, options)).resolves.toBe(plainInput);
+	await expect(format(blockInput, options)).resolves.toBe(blockInput);
+});
 
 test('quotes block scalars that can’t use plain style in a flow collection', async () => {
 	const input = 'foo: |-\n  bar:\n  baz\n';

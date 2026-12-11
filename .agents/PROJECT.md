@@ -68,15 +68,19 @@ A wrapper that edits text before calling this plugin’s `preprocess` directly g
 
 ### Scalar Styles
 
-`yamlBlockStyle` requests folded or literal style for multi-line string values outside flow collections, subject to value quoting. String mapping keys follow the key quoting options, which request plain or double-quoted style even for folded or literal keys.
+Default quote removal requests plain style. `yamlBlockStyle` requests folded or literal style for multi-line string values outside flow collections, subject to value quoting. String mapping keys follow the key quoting options, which request plain or double-quoted style even for folded or literal keys.
+
+If a string key or value contains `U+FEFF`, `U+FFFE`, or `U+FFFF`, the plugin never changes it to plain or block style. Even with `singleQuote: true`, it requests double quotes for a block scalar in a collection written in flow style and for a plain or single-quoted scalar whose parsed value contains a line break. Otherwise, it keeps the source style, so a plain scalar that spans several lines but folds to one stays plain. Options that request double quotes still apply. The final quote style can change when `yaml` or Prettier prints the string.
+
+In scalar content, YAML allows a raw `U+FEFF` only inside quotes. `U+FFFE` and `U+FFFF` fall outside YAML’s printable character set. Writing either character unescaped, even inside quotes, is a fault in `yaml`.
 
 A match by `yamlQuoteKeysMatching` or `yamlQuoteValuesMatching` requests double quotes on one line even for a string that already needs quotes. When `yaml` would otherwise choose single quotes under `singleQuote: true`, Prettier keeps the matched form double-quoted if it contains an escape other than `\"`. A tab can become `\t` or a physical line break can become `\n` without changing the string.
 
 An explicitly tagged scalar follows string rules whenever `yaml` resolves it to a JavaScript string, including custom tags and unresolved built-in tags. Quoting options leave explicitly tagged non-strings in their resolved type. The plugin uses the string writer for custom-tagged strings and unresolved `!!int` and `!!float` strings.
 
-When a new style assigned to a string node fails to parse as the same string in context, the plugin restores the source style. This preserves significant whitespace, a colon that would become mapping syntax, or a leading `U+FEFF` that would be read as a byte order mark. In an unmarked document, the read-back sample omits an anchor or tag on a root scalar or the implicitly printed first key of a root block mapping, so a leading `U+FEFF` can keep otherwise unnecessary quotes.
+When a new style assigned to a string node fails to parse as the same string in context, the plugin restores the source style. This can preserve significant whitespace or keep a colon from becoming mapping syntax.
 
-Default quote removal requests plain style. When plain style is unsafe, the plugin leaves the choice of quotes or a block to `yaml`. If the writer falls back to a block for a multi-line value or explicit key, it uses `yamlBlockStyle`, or literal by default. When the node retains its source block style, the plugin passes any `yamlBlockStyle` setting to `yaml` as `blockQuote` without a read-back check. With or without that setting, `yaml` decides whether to write a block and quotes strings that end in a line break followed by spaces or tabs.
+When `yaml` can’t honor a request for plain style, it chooses quotes or a block. If the writer falls back to a block for a multi-line value or explicit key, it uses `yamlBlockStyle`, or literal by default. When the node retains its source block style, the plugin passes any `yamlBlockStyle` setting to `yaml` as `blockQuote` without a read-back check. With or without that setting, `yaml` decides whether to write a block and quotes strings that end in a line break followed by spaces or tabs.
 
 ## Scalar Spelling
 

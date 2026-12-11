@@ -19,6 +19,10 @@ import compareYAMLKeys from '../compare-yaml-keys/index.ts';
 // Allow duplicate keys because the placeholder can match the key under test.
 const READ_BACK_OPTIONS = { schema: 'failsafe', uniqueKeys: false } as const;
 
+// The `yaml` writer can leave these characters unquoted even though YAML
+// forbids them in plain and block scalars.
+const QUOTED_ONLY_CHARACTERS = /[\uFEFF\uFFFE\uFFFF]/;
+
 const YAML_PRAGMA_PREFIX = prettierPrinters.yaml.insertPragma!('');
 
 type TagStringifier = NonNullable<ScalarTag['stringify']>;
@@ -93,7 +97,8 @@ export default function preprocessYAML(
 		yamlQuoteValues,
 	} = options;
 
-	const { BLOCK_FOLDED, BLOCK_LITERAL, PLAIN, QUOTE_DOUBLE } = Scalar;
+	const { BLOCK_FOLDED, BLOCK_LITERAL, PLAIN, QUOTE_DOUBLE, QUOTE_SINGLE } =
+		Scalar;
 
 	const matchedKeyExpression = compilePatternOption(
 		options,
@@ -194,15 +199,43 @@ export default function preprocessYAML(
 
 			sourceTypes.set(node, type);
 
+			// A scalar at the document root can use block style even when
+			// collections use flow style. Without `yamlCollectionStyle`, check
+			// the style of each enclosing collection in the parsed document.
+			const isInFlowCollection =
+				yamlCollectionStyle !== 'block' &&
+				path.some(
+					(ancestor) =>
+						isCollection(ancestor) &&
+						(yamlCollectionStyle === 'flow' ||
+							ancestor.flow === true)
+				);
+
+			const isBlock = type === BLOCK_FOLDED || type === BLOCK_LITERAL;
+
+			// For strings that match `QUOTED_ONLY_CHARACTERS`, keep the source
+			// style unless a quoting option applies or double quotes could
+			// prevent data loss. Prettier can trim `U+FEFF` beside line feeds
+			// in plain or single-quoted scalars. With `singleQuote: true`,
+			// `yaml` can single-quote block scalars in flow collections.
+			const requiresQuotes = QUOTED_ONLY_CHARACTERS.test(value);
+			const preservedType =
+				((type === PLAIN || type === QUOTE_SINGLE) &&
+					value.includes('\n')) ||
+				(isBlock && isInFlowCollection)
+					? QUOTE_DOUBLE
+					: type;
+
 			if (isKey) {
 				// In YAML 1.1, even a tagged `<<` key can trigger a merge when
 				// written in plain style. Request plain style only if the
 				// original key was plain.
 				if (value === '<<') {
 					node.type = type === PLAIN ? PLAIN : QUOTE_DOUBLE;
+				} else if (isQuoted || yamlQuoteKeys) {
+					node.type = QUOTE_DOUBLE;
 				} else {
-					node.type =
-						isQuoted || yamlQuoteKeys ? QUOTE_DOUBLE : PLAIN;
+					node.type = requiresQuotes ? preservedType : PLAIN;
 				}
 
 				return;
@@ -213,23 +246,11 @@ export default function preprocessYAML(
 				return;
 			}
 
-			// A scalar at the document root can use block style even when
-			// collections use flow style. Without `yamlCollectionStyle`,
-			// collections keep their source style.
-			const isInFlowCollection =
-				yamlCollectionStyle !== 'block' &&
-				path.some(
-					(ancestor) =>
-						isCollection(ancestor) &&
-						(yamlCollectionStyle === 'flow' ||
-							ancestor.flow === true)
-				);
-
-			if (type === BLOCK_FOLDED || type === BLOCK_LITERAL) {
+			if (isBlock) {
 				if (yamlQuoteValues) {
 					node.type = QUOTE_DOUBLE;
 				} else if (isInFlowCollection) {
-					node.type = PLAIN;
+					node.type = requiresQuotes ? preservedType : PLAIN;
 				}
 
 				return;
@@ -237,6 +258,8 @@ export default function preprocessYAML(
 
 			if (yamlQuoteValues) {
 				node.type = QUOTE_DOUBLE;
+			} else if (requiresQuotes) {
+				node.type = preservedType;
 			} else if (
 				yamlBlockStyle &&
 				!isInFlowCollection &&

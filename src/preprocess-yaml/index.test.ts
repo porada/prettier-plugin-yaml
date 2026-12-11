@@ -116,6 +116,40 @@ test.each([
 	}
 );
 
+test('keeps single quotes on keys and values with `U+FEFF` when `singleQuote` is on', () => {
+	const input = "'foo\uFEFFbar': 'baz\uFEFFqux'\n";
+
+	expect(preprocess(input, { singleQuote: true })).toBe(input);
+});
+
+test.each([
+	{
+		options: { yamlQuoteKeys: true },
+		output: '"foo\uFEFFbar": \'baz\uFEFFqux\'\n',
+	},
+	{
+		options: { yamlQuoteKeysMatching: 'foo' },
+		output: '"foo\uFEFFbar": \'baz\uFEFFqux\'\n',
+	},
+	{
+		options: { yamlQuoteValues: true },
+		output: '\'foo\uFEFFbar\': "baz\uFEFFqux"\n',
+	},
+	{
+		options: { yamlQuoteValuesMatching: 'baz' },
+		output: '\'foo\uFEFFbar\': "baz\uFEFFqux"\n',
+	},
+])(
+	'double-quotes selected keys or values with `U+FEFF` despite `singleQuote`',
+	({ options, output }) => {
+		const input = "'foo\uFEFFbar': 'baz\uFEFFqux'\n";
+
+		expect(preprocess(input, { singleQuote: true, ...options })).toBe(
+			output
+		);
+	}
+);
+
 test('prefers `yamlQuoteValues` and flow `yamlCollectionStyle` over `yamlBlockStyle`', () => {
 	const input = `foo: |-
   bar
