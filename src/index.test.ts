@@ -72,7 +72,9 @@ async function getSyntaxError(promise: Promise<unknown>): Promise<SyntaxError> {
 }
 
 function parseYAML(text: string): unknown[] {
-	return parseAllDocuments(text).map((document) => document.toJS());
+	return parseAllDocuments(text).map((document) =>
+		document.toJS({ mapAsMap: true })
+	);
 }
 
 test('formats YAML', async () => {
@@ -909,6 +911,59 @@ test('restyles strings with a custom or unresolved built-in tag', async () => {
 	await expect(format(output, options)).resolves.toBe(output);
 	expect(parseYAML(output)).toStrictEqual(parseYAML(input));
 });
+
+test.each([
+	{
+		input: '{ a: foo\n\n    bar }\n',
+		options: { yamlBlockStyle: 'folded' },
+		output: '{ a: foo\n\n    bar }\n',
+	},
+	{
+		input: '{ a: "foo\\nbar" }\n',
+		options: { yamlBlockStyle: 'literal' },
+		output: '{ a: foo\n\n    bar }\n',
+	},
+	{
+		input: 'x:\n  a: { b: foo\n\n      bar }\n',
+		options: { yamlBlockStyle: 'literal' },
+		output: 'x:\n  a: { b: foo\n\n        bar }\n',
+	},
+	{
+		input: '? [\n  foo\n\n  bar,\n]\n: val\n',
+		options: { yamlBlockStyle: 'literal' },
+		output: '? [\n    foo\n\n    bar,\n  ]\n: val\n',
+	},
+	{
+		input: 'a:\n  - { b: foo\n\n      bar }\n  - c: foo\n\n      bar\n',
+		options: { yamlBlockStyle: 'literal' },
+		output: 'a:\n  - { b: foo\n\n        bar }\n  - c: |-\n      foo\n      bar\n',
+	},
+	{
+		input: '{ a: foo\n\n    bar }\n',
+		options: { yamlBlockStyle: 'literal', yamlQuoteValues: true },
+		output: '{ a: "foo\\nbar" }\n',
+	},
+	{
+		input: '{ a: foo\n\n    bar }\n',
+		options: { yamlBlockStyle: 'literal', yamlCollectionStyle: 'block' },
+		output: 'a: |-\n  foo\n  bar\n',
+	},
+] as const)(
+	'applies `yamlBlockStyle` only outside flow collections in the output',
+	async ({ input, options, output: expectedOutput }) => {
+		const formatOptions = {
+			parser: 'yaml' as const,
+			plugins: [pluginYAML],
+			...options,
+		};
+
+		const output = await format(input, formatOptions);
+
+		expect(output).toBe(expectedOutput);
+		await expect(format(output, formatOptions)).resolves.toBe(output);
+		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
+	}
+);
 
 test('keeps quotes when a line in a multi-line string ends with a colon', async () => {
 	const input = 'message: "Error:\\nsomething failed"\n';

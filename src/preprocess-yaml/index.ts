@@ -214,10 +214,16 @@ export default function preprocessYAML(
 			}
 
 			// A scalar at the document root can use block style even when
-			// collections use flow style.
+			// collections use flow style. Without `yamlCollectionStyle`,
+			// collections keep their source style.
 			const isInFlowCollection =
-				yamlCollectionStyle === 'flow' &&
-				path.some((ancestor) => isCollection(ancestor));
+				yamlCollectionStyle !== 'block' &&
+				path.some(
+					(ancestor) =>
+						isCollection(ancestor) &&
+						(yamlCollectionStyle === 'flow' ||
+							ancestor.flow === true)
+				);
 
 			if (type === BLOCK_FOLDED || type === BLOCK_LITERAL) {
 				if (yamlQuoteValues) {
