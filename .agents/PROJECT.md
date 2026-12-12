@@ -2,9 +2,11 @@
 
 See [`AGENTS.md`](../AGENTS.md) for project instructions.
 
+The plugin applies its options when Prettier uses the YAML parser for front matter and fenced `yaml` code blocks in Markdown or for configuration files. With `embeddedLanguageFormatting: 'auto'`, Prettier’s YAML printer tries the `json` parser only for files named `.lintstagedrc`, `.prettierrc`, or `.stylelintrc`. It uses the result if that parser accepts the preprocessed text, even when the plugin has rewritten YAML in flow style.
+
 ## Accepted Limitations
 
-The plugin sets `lineWidth: 0` to keep `yaml` from wrapping strings. Examples of [faults attributable to the libraries](../AGENTS.md#review-formatting-behavior) include `yaml` rewriting unresolved `!!bool` or `!!null` strings or moving a comment on a later pass, and plain Prettier adding line breaks to a block scalar in valid, data-preserving plugin output.
+The plugin sets `lineWidth: 0` to keep `yaml` from wrapping strings. Examples of [faults attributable to the libraries](../AGENTS.md#review-formatting-behavior) include `yaml` rewriting unresolved `!!bool` or `!!null` strings or moving a comment on a later pass, and plain Prettier adding line breaks to a block scalar in valid, data-preserving plugin output. For `? { a: "foo\nbar" }` followed by `: val`, another Prettier fault occurs when the multi-line string is in plain style and the flow mapping remains an explicit key in a block mapping. The plugin’s default quote removal can produce this valid, data-preserving intermediate YAML, for example with no YAML options or with `yamlBlockStyle` set. Plain Prettier then prints the flow mapping as an invalid multi-line implicit key that fails to parse on the next pass.
 
 If a pass produces output that parses to different data and `yaml` alone reproduces that change, the next pass applies the enabled options to the new data. For example, `yaml` writes `!!str {}` as the string `undefined`, which `yamlQuoteValues` quotes on the next pass.
 
@@ -29,7 +31,15 @@ With `insertPragma` enabled, `requirePragma` disabled, and no active cursor, the
 
 ### Error Locations
 
-After an earlier `preprocess` hook that the plugin calls changes the input, the plugin keeps `yaml`’s diagnostic for the edited text and omits Prettier’s source highlight. With `insertPragma` enabled and `requirePragma` disabled, it also omits the highlight if the text and range match built-in insertion or if the active inserter is custom or unknown. When a custom insertion [bypasses preprocessing](#cursor-and-range-formatting), Prettier reports its own diagnostics against the text after insertion.
+When the plugin calls an earlier `preprocess` hook and that hook changes the input, the plugin keeps `yaml`’s diagnostic for the edited text and omits `loc`, which Prettier uses to highlight the source.
+
+With `insertPragma` enabled and `requirePragma` disabled, the plugin also checks whether pragma insertion could have shifted the error location.
+
+- If the selected printer has no `insertPragma` hook, pragma detection leaves `loc` unchanged even when the text and range match built-in insertion.
+- If the hook is the exact `printers.yaml.insertPragma` function the plugin imports from the ES module build of `prettier/plugins/yaml`, the plugin omits `loc` when the text and range match built-in insertion.
+- Any other function, including the separate copy in Prettier’s CommonJS build, counts as an unknown inserter. The inserter is also unknown if no printer is available. In either case, the plugin omits `loc` even when the file already has a pragma.
+
+When a custom insertion [bypasses preprocessing](#cursor-and-range-formatting), Prettier reports its own diagnostics against the text after insertion.
 
 ### Ignore Directives
 
@@ -45,6 +55,8 @@ Prettier can move a block scalar value’s leading `# prettier-ignore` onto its 
 
 The input duplicate-key check matches a node to itself. Otherwise it compares only scalars, using strict equality of resolved values except for two non-`NaN` numbers with source text for both, which it compares by exact numeric value. Distinct `NaN` nodes, separately resolved objects such as timestamps, and structurally equal but distinct collections do not match. Tag resolution can also enforce its own duplicate-key rules. For example, `!!omap` rejects two `NaN` keys.
 
+Quoting options leave alias nodes intact. Even with `yamlQuoteKeys` enabled, an alias key stays an alias.
+
 A collision occurs when two distinct keys become the same string, either directly through `yamlQuoteKeys` or `yamlQuoteKeysMatching`, or through an alias to an anchored scalar converted by either key option or `yamlQuoteValuesMatching`. Every alias takes the anchor’s new type, even without a collision.
 
 For colliding siblings written directly, an ordinary mapping or `!!set` prints both keys on the first pass and fails duplicate-key validation on the second. In `!!omap`, Prettier rejects them on the first pass. If either sibling is an alias, formatting stays stable, but `yaml` keeps only one mapping entry or `!!set` member and rejects duplicate `!!omap` keys on conversion to JavaScript. `!!pairs` retains both entries across formatting passes and conversion in either case.
@@ -53,12 +65,20 @@ When the keys meet through a merge, consumers that apply it, including `yaml` in
 
 ### Parser Composition
 
+The [README’s advice to list this plugin last](../README.md#usage) and the conditions in this section apply only to plugins that register a parser under the selected name. A plugin that supplies only `printers.yaml` can appear before or after this plugin. The selected printer’s `insertPragma` hook can still affect [preprocessing](#cursor-and-range-formatting) and [error locations](#error-locations).
+
 The plugin supports two parser arrangements.
 
-- This plugin runs alone or [last among YAML plugins](../README.md#usage) and delegates to earlier parsers.
-- The selected wrapper spreads this parser or inherits from it by prototype and reuses or delegates to its hooks. List the wrapper after this plugin, or let it supply the parser itself. List all earlier YAML parsers before the wrapper.
+- Prettier selects this plugin’s parser when this plugin is listed last among those that register the selected name. A wrapper built on that parser and listed before this plugin counts as an earlier parser.
+- Prettier selects a wrapper built on this parser. The wrapper spreads the parser or inherits from it by prototype and reuses or delegates to its hooks. Listing the selected wrapper after this plugin is the exception to the README’s ordering advice. The wrapper can also supply the parser without this plugin in the list. List all earlier YAML parsers before the wrapper.
 
-All YAML parsers must use Prettier’s `yaml` AST format. List each parser once and at most one wrapper built on this parser. Lookup goes by `plugins` entry, so listing a parser twice makes it two candidates. Hooks must reach earlier listed parsers through this plugin’s hook and assign a replacement array when changing `options.plugins`. Any other arrangement or violation of these conditions is unsupported. Hooks may repeat, in-place list changes may be lost, and formatting may fail.
+An earlier YAML parser can participate in either arrangement only if it’s registered under the selected parser’s name. The plugin looks up `parse` and `preprocess` separately. For each hook, it works backward through earlier entries in `plugins`, skipping parsers without that registration and those that reuse this plugin’s implementation of the hook. It stops at the nearest remaining parser and calls only that parser’s hook, if present. If that parser has no `preprocess` hook, no earlier preprocessor runs.
+
+All YAML parsers must use Prettier’s `yaml` AST format. List each parser once and at most one wrapper built on this parser. Lookup goes by `plugins` entry, so listing a parser twice makes it two candidates. Hooks that change `options.plugins` must assign a replacement array.
+
+Parsers that call this plugin’s hooks must reach earlier parsers through the corresponding hook. An earlier parser that isn’t built on this parser may call other such parsers directly. These calls must stay outside this plugin’s hooks and must not reach a wrapper built on this parser. A wrapper reached this way can re-enter the plugin’s hook and run twice.
+
+An arrangement is unsupported if it isn’t one of the two listed above or if it violates any condition in this section. Hooks may repeat, in-place list changes may be lost, and formatting may fail.
 
 The plugin’s `preprocess` calls the prior preprocessor, if present, then applies YAML options and checks the input for duplicate keys. Its `parse` delegates to the prior parser or uses Prettier’s YAML parser. A selected wrapper that replaces either hook without calling it bypasses that hook’s behavior. The plugin inherits `locStart` and `locEnd` from Prettier. Delegated hooks use the prior parser’s location functions by default. A selected wrapper’s overrides can apply from the first call, and replacements assigned by hooks carry forward.
 
@@ -68,7 +88,7 @@ A wrapper that edits text before calling this plugin’s `preprocess` directly g
 
 ### Scalar Styles
 
-Default quote removal requests plain style. `yamlBlockStyle` requests folded or literal style for multi-line string values outside flow collections, subject to value quoting. String mapping keys follow the key quoting options, which request plain or double-quoted style even for folded or literal keys.
+Default quote removal requests plain style. `yamlBlockStyle` requests folded or literal style for multi-line string values outside flow collections, subject to value quoting. A value is outside flow collections if no enclosing collection uses flow style in the output. The plugin uses `yamlCollectionStyle` when set and otherwise checks the style of each enclosing collection in the parsed document. In a sequence tagged `!!pairs` or `!!omap`, `yaml` resolves an entry such as `- { a: b }` to a pair, leaving no flow mapping around `b`. String mapping keys follow the key quoting options, which request plain or double-quoted style even for folded or literal keys.
 
 If a string key or value contains `U+FEFF`, `U+FFFE`, or `U+FFFF`, the plugin never changes it to plain or block style. Even with `singleQuote: true`, it requests double quotes for a block scalar in a collection written in flow style and for a plain or single-quoted scalar whose parsed value contains a line break. Otherwise, it keeps the source style, so a plain scalar that spans several lines but folds to one stays plain. Options that request double quotes still apply. The final quote style can change when `yaml` or Prettier prints the string.
 
@@ -76,7 +96,9 @@ In scalar content, YAML allows a raw `U+FEFF` only inside quotes. `U+FFFE` and `
 
 For string keys and values that contain none of these three characters, the plugin requests double quotes if a line feed (`\n`) in the parsed value immediately precedes or follows a whitespace character. Here, whitespace means any character JavaScript’s `trim()` removes except an ASCII space, a tab (`\t`), or another line feed. Outside flow collections, the plugin keeps the source style of block scalars and honors `yamlBlockStyle` for values. Options that request double quotes take precedence.
 
-A match by `yamlQuoteKeysMatching` or `yamlQuoteValuesMatching` requests double quotes on one line even for a string that already needs quotes. When `yaml` would otherwise choose single quotes under `singleQuote: true`, Prettier keeps the matched form double-quoted if it contains an escape other than `\"`. A tab can become `\t` or a physical line break can become `\n` without changing the string.
+A match by `yamlQuoteKeysMatching` or `yamlQuoteValuesMatching` requests double quotes on one line. A matched string that must be quoted anyway stays quoted and keeps its value. Its quote style and escapes can change. The `PluginOptions` JSDoc and README intentionally omit a separate note about required quotes because both options already promise to quote matching strings.
+
+When `yaml` would otherwise choose single quotes under `singleQuote: true`, Prettier keeps the matched form double-quoted if it contains an escape other than `\"`. A tab can become `\t` or a physical line break can become `\n` without changing the string.
 
 An explicitly tagged scalar follows string rules whenever `yaml` resolves it to a JavaScript string, including custom tags and unresolved built-in tags. Quoting options leave explicitly tagged non-strings in their resolved type. The plugin uses the string writer for custom-tagged strings and unresolved `!!int` and `!!float` strings.
 
@@ -97,6 +119,12 @@ The YAML 1.1 merge writer emits plain `<<` even for strings, so the plugin uses 
 In the YAML 1.1 schema, the plugin writes both implicit and explicitly tagged timestamps from their source text. When the schema carries forward in a stream, `yaml` repeats the `%YAML 1.1` directive on later documents. The plugin ends the preceding document with the required `...` marker before any later directives. In the default YAML 1.2 schema, untagged date-like text stays a string, and `yaml` can rewrite an explicit `!!timestamp` in UTC and discard fractional digits beyond milliseconds.
 
 ### String Representation
+
+For all four quoting options, a scalar is in key position only when it is itself the key of a parsed pair. Every other scalar is in value position, including mapping values, ordinary sequence items, and a scalar at the document root.
+
+The same rule applies inside a collection used as a key. In `[1, 2]: 3`, all three numbers are in value position. In `{ a: b }: c`, only `a` is in key position.
+
+In a sequence explicitly tagged `!!pairs` or `!!omap`, `yaml` resolves a bare entry such as `- foo` to a pair with `foo` as its key.
 
 The key and value patterns test scalar nodes in their respective positions, and an omitted mapping value can match as `null`. Neither pattern tests a collection or an [alias](#key-quoting) node.
 

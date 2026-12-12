@@ -92,8 +92,7 @@ interface PluginOptions {
     /**
      * Quote scalar mapping keys that match a regular expression. Matches
      * non-string keys by their string representation. Preserves YAML merge keys
-     * and explicitly tagged non-string keys. Doesn’t affect keys that must be
-     * quoted anyway.
+     * and explicitly tagged non-string keys.
      */
     yamlQuoteKeysMatching?: string | undefined;
     /**
@@ -106,8 +105,7 @@ interface PluginOptions {
     /**
      * Quote values that match a regular expression. Matches non-string values
      * by their string representation. Preserves explicitly tagged non-string
-     * values. Takes precedence over `yamlBlockStyle`. Doesn’t affect values
-     * that must be quoted anyway.
+     * values. Takes precedence over `yamlBlockStyle`.
      */
     yamlQuoteValuesMatching?: string | undefined;
 }
