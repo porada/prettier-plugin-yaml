@@ -1,6 +1,7 @@
-import type { Parser, Plugin, SupportOption } from 'prettier';
+import type { Doc, Parser, Plugin, SupportOption } from 'prettier';
 import type { PluginOptions } from './index.ts';
 import { format, formatWithCursor } from 'prettier';
+import { builders } from 'prettier/doc';
 import * as prettierPluginYAML from 'prettier/plugins/yaml';
 import { format as standaloneFormat } from 'prettier/standalone';
 import { expect, expectTypeOf, test } from 'vite-plus/test';
@@ -620,6 +621,219 @@ test('supports `yamlQuoteValuesMatching`', async () => {
 		format(outputs.yamlQuoteValues, options.yamlQuoteValues)
 	).resolves.toBe(outputs.yamlQuoteValues);
 });
+
+test.each([
+	{
+		filepath: '.prettierrc',
+		input: '1e0\n',
+		options: { yamlQuoteValuesMatching: '^1$' },
+		output: '1e0\n',
+	},
+	{
+		filepath: 'foo/.stylelintrc',
+		input: '{1e0: foo}\n',
+		options: { yamlQuoteValues: true },
+		output: '{ 1e0: "foo" }\n',
+	},
+	{
+		filepath: 'foo\\.lintstagedrc',
+		input: '{foo: 1.2300}\n',
+		options: {},
+		output: '{ foo: 1.2300 }\n',
+	},
+	{
+		filepath: '.prettierrc',
+		input: '{true: foo}\n',
+		options: { yamlQuoteValues: true },
+		output: '{ true: "foo" }\n',
+	},
+	{
+		filepath: '.prettierrc',
+		input: '- 1\n',
+		options: {},
+		output: '- 1\n',
+	},
+	{
+		filepath: '.prettierrc',
+		input: 'foo: 1e0\nbar: |+\n  baz\n\n',
+		options: {},
+		output: 'foo: 1e0\nbar: |+\n  baz\n\n',
+	},
+	{
+		filepath: '.prettierrc',
+		input: '{foo: + 1}\n',
+		options: {},
+		output: '{ foo: + 1 }\n',
+	},
+	{
+		filepath: '.prettierrc',
+		input: '{foo: "+ /**/ 1"}\n',
+		options: {},
+		output: '{ foo: + /**/ 1 }\n',
+	},
+	{
+		filepath: '.prettierrc',
+		input: '{foo: "0X1F"}\n',
+		options: {},
+		output: '{ foo: 0X1F }\n',
+	},
+	{
+		filepath: '.prettierrc',
+		input: '{"0X1F": 1}\n',
+		options: {},
+		output: '{ 0X1F: 1 }\n',
+	},
+	{
+		filepath: '.prettierrc',
+		input: '{"singleQuote": true, "yamlQuoteValuesMatching": "^[+-]?\\\\d+$"}\n',
+		options: { singleQuote: true },
+		output: "{ singleQuote: true, yamlQuoteValuesMatching: '^[+-]?\\d+$' }\n",
+	},
+	{
+		filepath: '.prettierrc',
+		input: '{foo\\u0041: 1}\n',
+		options: {},
+		output: '{ foo\\u0041: 1 }\n',
+	},
+])(
+	'preserves YAML values and numeric spellings in configuration files',
+	async ({ filepath, input, options, output: expectedOutput }) => {
+		const formatOptions = {
+			filepath,
+			parser: 'yaml' as const,
+			plugins: [pluginYAML],
+			...options,
+		};
+
+		const output = await format(input, formatOptions);
+
+		expect(output).toBe(expectedOutput);
+		await expect(format(output, formatOptions)).resolves.toBe(output);
+		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
+	}
+);
+
+test('keeps JSON formatting for ordinary decimal values in configuration files', async () => {
+	const input = '{foo: 0.5, bar: 2, baz: "123"}\n';
+	const options = {
+		filepath: '.prettierrc',
+		parser: 'yaml' as const,
+		plugins: [pluginYAML],
+	};
+
+	const output = await format(input, options);
+
+	expect(output).toBe('{ "foo": 0.5, "bar": 2, "baz": "123" }\n');
+	await expect(format(output, options)).resolves.toBe(output);
+});
+
+test('preserves numeric spelling when the printer omits `embed`', async () => {
+	const input = '1e0\n';
+	const testPlugin: Plugin = {
+		printers: {
+			yaml: { ...prettierPluginYAML.printers.yaml, embed: undefined },
+		},
+	};
+	const options = {
+		filepath: '.prettierrc',
+		parser: 'yaml' as const,
+		plugins: [pluginYAML, testPlugin],
+	};
+
+	await expect(format(input, options)).resolves.toBe(input);
+});
+
+test.each(['1e0\n', '1e0'])(
+	'preserves numeric spelling when a custom printer adds a final line break',
+	async (source) => {
+		const input = '1e0\n';
+		const testPlugin: Plugin = {
+			printers: {
+				yaml: {
+					...prettierPluginYAML.printers.yaml,
+					embed(path) {
+						if (!path.isRoot) {
+							return null;
+						}
+
+						return async (textToDoc) => [
+							await textToDoc(source, { parser: 'json' }),
+							'\n',
+						];
+					},
+				},
+			},
+		};
+
+		const options = {
+			filepath: '.prettierrc',
+			parser: 'yaml' as const,
+			plugins: [testPlugin, pluginYAML],
+		};
+
+		await expect(format(input, options)).resolves.toBe(input);
+	}
+);
+
+test.each([
+	{ label: 'embeds only a fragment', wrap: undefined },
+	{
+		label: 'filters empty parts',
+		wrap: (body: Doc) => [body].filter(Boolean),
+	},
+	{
+		label: 'selects a conditional layout',
+		wrap: (body: Doc) =>
+			builders.conditionalGroup(['foo', body], { shouldBreak: true }),
+	},
+	{
+		label: 'supplies a fallback',
+		wrap: (body: Doc) => body || '1e0',
+	},
+])(
+	'formats JSON fragments and preserves YAML when a custom printer $label',
+	async ({ wrap }) => {
+		const input = '1e0\n';
+		const testPlugin: Plugin = {
+			printers: {
+				yaml: {
+					...prettierPluginYAML.printers.yaml,
+					embed(path, { originalText }) {
+						if (!path.isRoot || typeof originalText !== 'string') {
+							return null;
+						}
+
+						return async (textToDoc) => {
+							const fragment = await textToDoc('[1,2]', {
+								parser: 'json',
+							});
+							const body = wrap
+								? wrap(
+										await textToDoc(originalText, {
+											parser: 'json',
+										})
+									)
+								: '1e0';
+
+							return ['# ', fragment, '\n', body, '\n'];
+						};
+					},
+				},
+			},
+		};
+		const options = {
+			filepath: '.prettierrc',
+			parser: 'yaml' as const,
+			plugins: [testPlugin, pluginYAML],
+		};
+
+		const output = await format(input, options);
+
+		expect(output).toBe('# [1, 2]\n1e0\n');
+		await expect(format(output, options)).resolves.toBe(output);
+		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
+	}
+);
 
 test('preserves numeric precision with YAML formatting options', async () => {
 	const input = `foo:

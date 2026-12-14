@@ -2,6 +2,7 @@ import type { ParserOptions, Printer } from 'prettier';
 import type { Node, ScalarTag, YAMLError } from 'yaml';
 import type { StringifyContext } from 'yaml/util';
 import type { PluginOptions, PreprocessState } from '../types/index.d.ts';
+import { utils } from 'prettier/doc';
 import { printers as prettierPrinters } from 'prettier/plugins/yaml';
 import {
 	isCollection,
@@ -14,14 +15,8 @@ import {
 import { stringTag } from 'yaml/util';
 import compareYAMLKeys from '../compare-yaml-keys/index.ts';
 
-// Read every scalar as a string with the failsafe schema. The `yaml` writer
-// already quotes strings that would otherwise resolve to a different type.
-// Allow duplicate keys because the placeholder can match the key under test.
-const READ_BACK_OPTIONS = { schema: 'failsafe', uniqueKeys: false } as const;
-
-// The `yaml` writer can leave these characters unquoted even though YAML
-// forbids them in plain and block scalars.
-const QUOTED_ONLY_CHARACTERS = /[\uFEFF\uFFFE\uFFFF]/;
+// Prettier’s YAML printer tries to format these files as JSON.
+const JSON_CONFIG_PATH = /(?:[/\\]|^)\.(?:lintstaged|prettier|stylelint)rc$/;
 
 // Prettier can trim whitespace beside a line feed in plain and single-quoted
 // scalars. The `yaml` writer already protects spaces and tabs with double
@@ -29,6 +24,19 @@ const QUOTED_ONLY_CHARACTERS = /[\uFEFF\uFFFE\uFFFF]/;
 // don’t force double quotes.
 const LINE_EDGE_WHITESPACE = /[^\S\t\n ]\n|\n[^\S\t\n ]/;
 
+// Prettier’s JSON parser accepts comments between a sign and the digits.
+const NUMBER_PREFIX = /^(?:[+-]|\.?\d)/;
+
+// The `yaml` writer can leave these characters unquoted even though YAML
+// forbids them in plain and block scalars.
+const QUOTED_ONLY_CHARACTERS = /[\uFEFF\uFFFE\uFFFF]/;
+
+// Read every scalar as a string with the failsafe schema. The `yaml` writer
+// already quotes strings that would otherwise resolve to a different type.
+// Allow duplicate keys because the placeholder can match the key under test.
+const READ_BACK_OPTIONS = { schema: 'failsafe', uniqueKeys: false } as const;
+
+const STABLE_JSON_DECIMAL = /^-?(?:0|[1-9]\d*)(?:\.\d*[1-9])?$/;
 const YAML_PRAGMA_PREFIX = prettierPrinters.yaml.insertPragma!('');
 
 type TagStringifier = NonNullable<ScalarTag['stringify']>;
@@ -71,6 +79,29 @@ export default function preprocessYAML(
 
 	// Keep each string’s source style in case the new style changes its value.
 	const sourceTypes = new Map<Scalar, Scalar.Type | undefined>();
+	const canEmbedJSON =
+		options.embeddedLanguageFormatting === 'auto' &&
+		JSON_CONFIG_PATH.test(options.filepath);
+	let requiresYAML = false;
+
+	// Check the scalar as `yaml` writes it. If the writer drops the quotes
+	// around `"0X1F"`, Prettier’s JSON parser reads the string as a number.
+	function checkJSONScalar(stringify: TagStringifier): TagStringifier {
+		return (item, ctx, ...callbacks) => {
+			const scalar = stringify(item, ctx, ...callbacks);
+
+			if (
+				(ctx.implicitKey === true && typeof item.value !== 'string') ||
+				(!scalar.startsWith('"') && scalar.includes('\\')) ||
+				(NUMBER_PREFIX.test(scalar) &&
+					!STABLE_JSON_DECIMAL.test(scalar))
+			) {
+				requiresYAML = true;
+			}
+
+			return scalar;
+		};
+	}
 
 	const documents = parseAllDocuments(text, {
 		customTags: (tags) =>
@@ -79,12 +110,16 @@ export default function preprocessYAML(
 					return tag;
 				}
 
+				const stringify = keepReadableStyle(
+					getStringifier(tag, tag.stringify),
+					sourceTypes
+				);
+
 				return {
 					...tag,
-					stringify: keepReadableStyle(
-						getStringifier(tag, tag.stringify),
-						sourceTypes
-					),
+					stringify: canEmbedJSON
+						? checkJSONScalar(stringify)
+						: stringify,
 				};
 			}),
 		// Compare numeric keys by source text to avoid rounding errors.
@@ -306,7 +341,7 @@ export default function preprocessYAML(
 		}
 	}
 
-	return documents
+	const output = documents
 		.map((document) =>
 			document.toString({
 				...(yamlBlockStyle && { blockQuote: yamlBlockStyle }),
@@ -325,6 +360,64 @@ export default function preprocessYAML(
 			})
 		)
 		.join('');
+
+	// The JSON parser can also read a block sequence like `- 1` as `-1`.
+	if (canEmbedJSON && (requiresYAML || output.startsWith('- '))) {
+		preserveYAMLDocument(options);
+	}
+
+	return output;
+}
+
+/**
+ * Preserves YAML values and numeric spellings when a printer requests JSON for
+ * the entire file. Custom printers can still embed JSON fragments.
+ */
+function preserveYAMLDocument(
+	options: ParserOptions & { printer?: Printer }
+): void {
+	const { printer } = options;
+	const embed = printer?.embed;
+
+	if (!embed) {
+		return;
+	}
+
+	const embedYAML: typeof embed = (path, settings) => {
+		const result = embed(path, settings);
+
+		if (!path.isRoot || typeof result !== 'function') {
+			return result;
+		}
+
+		return async (textToDoc, print, ...args) => {
+			const embedText: typeof textToDoc = async (source, config) => {
+				// Let the printer handle JSON parse errors. Substituting YAML
+				// before parsing succeeds can strip or duplicate blank lines
+				// that belong to a block scalar.
+				const doc = await textToDoc(source, config);
+
+				if (
+					config.parser === 'json' &&
+					source.trim() === options.originalText.trim()
+				) {
+					return utils.stripTrailingHardline(print());
+				}
+
+				return doc;
+			};
+
+			return result(embedText, print, ...args);
+		};
+	};
+
+	// Prettier attaches the traversal function to the normalized embed hook.
+	const getVisitorKeys: unknown = Reflect.get(embed, 'getVisitorKeys');
+
+	options.printer = {
+		...printer,
+		embed: Object.assign(embedYAML, { getVisitorKeys }),
+	};
 }
 
 /**

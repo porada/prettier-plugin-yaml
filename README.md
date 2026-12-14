@@ -119,7 +119,7 @@ Use `yamlQuoteValuesMatching`. Unlike `yamlQuoteValues`, which only applies to s
 
 ```json
 {
-    "yamlQuoteValuesMatching": "^\\d+$"
+    "yamlQuoteValuesMatching": "^[+-]?\\d+$"
 }
 ```
 
