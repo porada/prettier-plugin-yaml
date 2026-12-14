@@ -202,10 +202,10 @@ importers:
     devDependencies:
       '@standard-config/oxlint':
         specifier: ^2.16.0
-        version: 2.16.0(@standard-config/oxlint-stylistic@2.16.0)(oxlint@1.96.0(vite-plus@1.10.0(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1)))
+        version: 2.16.0(@standard-config/oxlint-stylistic@2.17.0)(oxlint@1.96.0(vite-plus@1.10.0(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1)))
       '@standard-config/oxlint-stylistic':
-        specifier: ^2.16.0
-        version: 2.16.0(@standard-config/oxlint@2.16.0)(oxlint@1.96.0(vite-plus@1.10.0(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1)))(typescript@6.0.3)
+        specifier: ^2.17.0
+        version: 2.17.0(@standard-config/oxlint@2.16.0)(oxlint@1.96.0(vite-plus@1.10.0(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1)))(typescript@6.0.3)
       '@standard-config/prettier':
         specifier: ^1.23.1
         version: 1.23.1(prettier@3.10.3)
@@ -573,8 +573,8 @@ packages:
     engines: {node: ^v12.20.0 || ^14.13.0 || >=16.0.0}
     hasBin: true
 
-  '@standard-config/oxlint-stylistic@2.16.0':
-    resolution: {integrity: sha512-OsXZjWDiMkAgsrJraDxGH5A6wVjKnCArYOU2pox6DIspUAh1X/K676twKGEtz9ekM0cw8nivtDwK3cFBUXmezg==}
+  '@standard-config/oxlint-stylistic@2.17.0':
+    resolution: {integrity: sha512-PbKep+Oo6g5NC42gtVlyn30wWYGBu9oeb2F98SciNWnA1nwb04gTUPT2eulULohmdQ2DHJPe4VuLVlHVTwik1Q==}
     engines: {node: '>=22'}
     peerDependencies:
       '@standard-config/oxlint': ^2.0.1
@@ -1652,23 +1652,23 @@ snapshots:
       '@reteps/dockerfmt-linux-arm64': 0.5.4
       '@reteps/dockerfmt-linux-x64': 0.5.4
 
-  '@standard-config/oxlint-stylistic@2.16.0(@standard-config/oxlint@2.16.0)(oxlint@1.96.0(vite-plus@1.10.0(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1)))(typescript@6.0.3)':
+  '@standard-config/oxlint-stylistic@2.17.0(@standard-config/oxlint@2.16.0)(oxlint@1.96.0(vite-plus@1.10.0(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1)))(typescript@6.0.3)':
     dependencies:
       '@stylistic/eslint-plugin': 6.1.0(oxlint@1.96.0(vite-plus@1.10.0(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1)))
       eslint-plugin-perfectionist: 5.14.0(typescript@6.0.3)
       oxlint: 1.96.0(vite-plus@1.10.0(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1))
     optionalDependencies:
-      '@standard-config/oxlint': 2.16.0(@standard-config/oxlint-stylistic@2.16.0)(oxlint@1.96.0(vite-plus@1.10.0(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1)))
+      '@standard-config/oxlint': 2.16.0(@standard-config/oxlint-stylistic@2.17.0)(oxlint@1.96.0(vite-plus@1.10.0(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1)))
     transitivePeerDependencies:
       - '@typescript/native'
       - supports-color
       - typescript
 
-  '@standard-config/oxlint@2.16.0(@standard-config/oxlint-stylistic@2.16.0)(oxlint@1.96.0(vite-plus@1.10.0(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1)))':
+  '@standard-config/oxlint@2.16.0(@standard-config/oxlint-stylistic@2.17.0)(oxlint@1.96.0(vite-plus@1.10.0(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1)))':
     dependencies:
       oxlint: 1.96.0(vite-plus@1.10.0(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1))
     optionalDependencies:
-      '@standard-config/oxlint-stylistic': 2.16.0(@standard-config/oxlint@2.16.0)(oxlint@1.96.0(vite-plus@1.10.0(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1)))(typescript@6.0.3)
+      '@standard-config/oxlint-stylistic': 2.17.0(@standard-config/oxlint@2.16.0)(oxlint@1.96.0(vite-plus@1.10.0(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1)))(typescript@6.0.3)
 
   '@standard-config/prettier@1.23.1(prettier@3.10.3)':
     dependencies:
