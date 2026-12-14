@@ -1,8 +1,7 @@
 import type { Parser, ParserOptions, Plugin } from 'prettier';
-import type { PluginOptions } from './types/index.d.ts';
+import type { ParseWithCompatibility, PluginOptions } from './types/index.d.ts';
 import { parsers as prettierParsers } from 'prettier/plugins/yaml';
 import {
-	callParserWithCompatibility,
 	createPriorParserResolver,
 	getParserDelegation,
 	markParserAsOwn,
@@ -21,66 +20,49 @@ function createParser(): Parser {
 		text: string,
 		options: ParserOptions
 	): Promise<unknown> {
-		const resolvedPriorParser = await resolvePriorParser(options, 'parse');
-		const priorParser = resolvedPriorParser?.parser;
+		const prior = await resolvePriorParser(options, 'parse');
 
 		if (
-			resolvedPriorParser &&
-			priorParser &&
-			typeof priorParser.parse === 'function' &&
-			priorParser.parse !== parse
+			!prior ||
+			typeof prior.parser.parse !== 'function' ||
+			prior.parser.parse === parse
 		) {
-			return withPriorParserOptions(
-				options,
-				resolvedPriorParser,
-				(delegatedOptions) =>
-					callParserWithCompatibility(
-						priorParser,
-						text,
-						delegatedOptions
-					)
-			);
+			return prettierParsers.yaml.parse(text, options);
 		}
 
-		return await prettierParsers.yaml.parse(text, options);
+		// Read `parse` again so a getter sees the prior parser’s location
+		// functions. Older parsers expect options in the third argument.
+		return withPriorParserOptions(options, prior, (settings) =>
+			(prior.parser.parse as ParseWithCompatibility)(
+				text,
+				settings,
+				settings
+			)
+		);
 	}
 
-	const preprocess: NonNullable<Parser['preprocess']> = async (
+	async function preprocess(
 		text: string,
 		options: ParserOptions
-	) => {
-		const isDelegated =
-			getParserDelegation(options, 'preprocess') !== undefined;
-		const preprocessState = isDelegated
+	): Promise<string> {
+		const state = getParserDelegation(options, 'preprocess')
 			? undefined
 			: createPreprocessState(text, options);
-		const resolvedPriorParser = await resolvePriorParser(
-			options,
-			'preprocess'
-		);
-		const priorParser = resolvedPriorParser?.parser;
-		const priorPreprocess = priorParser?.preprocess;
-		const preprocessedText =
-			resolvedPriorParser &&
-			priorParser &&
-			typeof priorPreprocess === 'function' &&
-			priorPreprocess !== preprocess
+		const prior = await resolvePriorParser(options, 'preprocess');
+		const hook = prior?.parser.preprocess;
+
+		const input =
+			prior && typeof hook === 'function' && hook !== preprocess
 				? await withPriorParserOptions(
 						options,
-						resolvedPriorParser,
-						(delegatedOptions): Promise<string> | string =>
-							priorPreprocess.call(
-								priorParser,
-								text,
-								delegatedOptions
-							)
+						prior,
+						(settings): Promise<string> | string =>
+							hook.call(prior.parser, text, settings)
 					)
 				: text;
 
-		return isDelegated
-			? preprocessedText
-			: preprocessYAML(preprocessedText, options, preprocessState);
-	};
+		return state ? preprocessYAML(input, options, state) : input;
+	}
 
 	const parser: Parser = {
 		...prettierParsers.yaml,

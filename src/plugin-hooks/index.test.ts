@@ -27,6 +27,39 @@ test('returns `undefined` without a prior parser', async () => {
 	await expect(resolvePriorParser(options, 'parse')).resolves.toBeUndefined();
 });
 
+test('runs prior hooks from a callable parser map', async () => {
+	const preprocess = vi.fn((text: string) => text.replace('bar', 'baz'));
+	const parsers: Record<string, Parser> = {
+		yaml: { ...prettierParsers.yaml, preprocess },
+	};
+	const prior: Plugin = { parsers: Object.assign(() => undefined, parsers) };
+
+	const output = await format(TEST_YAML, {
+		parser: 'yaml',
+		plugins: [prior, pluginYAML],
+	});
+
+	expect(output).toBe('foo: [baz]\n');
+	expect(preprocess).toHaveBeenCalledTimes(1);
+});
+
+test('ignores parser names a callable parser map inherits', async () => {
+	const preprocess = vi.fn((text: string) => text.replace('bar', 'baz'));
+	const prior: Plugin = {
+		parsers: Object.setPrototypeOf(() => undefined, {
+			yaml: { ...prettierParsers.yaml, preprocess },
+		}) as Plugin['parsers'],
+	};
+
+	const output = await format(TEST_YAML, {
+		parser: 'yaml',
+		plugins: [prior, pluginYAML],
+	});
+
+	expect(output).toBe(TEST_YAML);
+	expect(preprocess).not.toHaveBeenCalled();
+});
+
 test('doesn’t resolve canonical parsers for aliased exports', async () => {
 	const currentParser = pluginYAML.parsers.yaml;
 	const initializeCanonicalParser = vi.fn(async (): Promise<Parser> => {
@@ -55,6 +88,28 @@ test('doesn’t resolve canonical parsers for aliased exports', async () => {
 	await expect(resolvePriorParser(options, 'parse')).resolves.toBeUndefined();
 
 	expect(initializeCanonicalParser).not.toHaveBeenCalled();
+});
+
+test('adds one call to the selected lazy wrapper’s initializer across both hooks', async () => {
+	const native = { ...prettierParsers.yaml };
+	const wrapper = { ...pluginYAML.parsers.yaml };
+	const initializeNative = vi.fn(() => native);
+	const initializeWrapper = vi.fn(() => wrapper);
+
+	await format(TEST_YAML, {
+		parser: 'yaml',
+		plugins: [{ parsers: { yaml: initializeNative } } as unknown as Plugin],
+	});
+	await format(TEST_YAML, {
+		parser: 'yaml',
+		plugins: [
+			{ parsers: { yaml: initializeWrapper } } as unknown as Plugin,
+		],
+	});
+
+	expect(initializeWrapper).toHaveBeenCalledTimes(
+		initializeNative.mock.calls.length + 1
+	);
 });
 
 test.each(['after this plugin', 'alone', 'before this plugin'] as const)(
@@ -445,6 +500,53 @@ test('passes compatible options to prior parsers', async () => {
 	expect(observedPrintWidth).toBe(80);
 });
 
+test('calls prior hooks with their parser as `this`', async () => {
+	const parser = {
+		...prettierParsers.yaml,
+		parse: vi.fn(prettierParsers.yaml.parse),
+		preprocess: vi.fn((text: string) => text),
+	};
+
+	await format(TEST_YAML, {
+		parser: 'yaml',
+		plugins: [{ parsers: { yaml: parser } }, pluginYAML],
+	});
+
+	expect(parser.preprocess.mock.contexts[0]).toBe(parser);
+	expect(parser.parse.mock.contexts[0]).toBe(parser);
+});
+
+test('lets the `parse` getter capture the prior parser’s `locStart`', async () => {
+	let sharedOptions: ParserOptions | undefined;
+	let observedLocStart: Parser['locStart'] | undefined;
+	const locStart: Parser['locStart'] = (node) =>
+		prettierParsers.yaml.locStart(node);
+
+	const parser: Parser = {
+		...prettierParsers.yaml,
+		locStart,
+		get parse(): Parser['parse'] {
+			const lookupLocStart = sharedOptions?.locStart;
+
+			return (text, options) => {
+				observedLocStart = lookupLocStart;
+				return prettierParsers.yaml.parse(text, options);
+			};
+		},
+		preprocess(text, options) {
+			sharedOptions = options;
+			return text;
+		},
+	};
+
+	await format(TEST_YAML, {
+		parser: 'yaml',
+		plugins: [{ parsers: { yaml: parser } }, pluginYAML],
+	});
+
+	expect(observedLocStart).toBe(locStart);
+});
+
 test('shares options between prior `preprocess` and `parse` hooks', async () => {
 	let observedLocEnd: Parser['locEnd'] | undefined;
 	let observedLocStart: Parser['locStart'] | undefined;
@@ -613,6 +715,36 @@ test('omits resolved lazy plugin copies from prior parser options', async () => 
 
 	expect(initializeParser).toHaveBeenCalledTimes(1);
 	expect(observedPlugins).not.toContain(lazyPlugin);
+});
+
+test('runs a prior lazy parser when a wrapper removes itself before delegating', async () => {
+	const parser = { ...pluginYAML.parsers.yaml };
+	const initialize = vi.fn(() => ({
+		...prettierParsers.yaml,
+		preprocess: (text: string) => text.replace('bar', 'baz'),
+	}));
+	const prior = { parsers: { yaml: initialize } } as unknown as Plugin;
+	const wrapper: Plugin = {
+		parsers: {
+			yaml: {
+				...parser,
+				preprocess(text, options): Promise<string> | string {
+					options.plugins = options.plugins.filter(
+						(plugin) => plugin !== wrapper
+					);
+					return parser.preprocess!(text, options);
+				},
+			},
+		},
+	};
+
+	const output = await format(TEST_YAML, {
+		parser: 'yaml',
+		plugins: [prior, wrapper],
+	});
+
+	expect(initialize).toHaveBeenCalledTimes(1);
+	expect(output).toBe('foo: [baz]\n');
 });
 
 test('doesn’t initialize shadowed lazy parsers', async () => {
