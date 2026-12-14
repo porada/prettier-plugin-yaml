@@ -71,8 +71,8 @@ export type PreprocessState = {
 };
 
 export type ResolvedPriorParser = {
-	delegation?: ParserDelegation;
-	entryOptions?: Pick<ParserOptions, 'locEnd' | 'locStart' | 'plugins'>;
+	delegation: ParserDelegation;
+	entryOptions: Pick<ParserOptions, 'locEnd' | 'locStart' | 'plugins'>;
 	lifecycleState: Partial<
 		Pick<ParserOptions, 'locEnd' | 'locStart' | 'plugins'>
 	>;

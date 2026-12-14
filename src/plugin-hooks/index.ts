@@ -11,12 +11,12 @@ const PARSER_MARKER = Symbol.for('prettier-plugin-yaml.parser');
 const PARSER_ORIGIN = Symbol.for('prettier-plugin-yaml.parser-origin');
 
 type ParserDelegationContext = {
-	delegation?: ParserDelegation;
+	delegation: ParserDelegation;
 	snapshot: ParserOptionsSnapshot;
 	syncOptions: () => void;
 };
 
-type ParserOptionsSnapshot = NonNullable<ResolvedPriorParser['entryOptions']>;
+type ParserOptionsSnapshot = ResolvedPriorParser['entryOptions'];
 
 type ParserOptionsWithDelegation = ParserOptions & {
 	[PARSER_DELEGATION]?: ParserDelegationContext;
@@ -313,7 +313,7 @@ export async function withPriorParserOptions<T>(
 	try {
 		const result = await callback(options);
 
-		if (delegation?.hook === 'parse') {
+		if (delegation.hook === 'parse') {
 			parsedLocations = {
 				locEnd: options.locEnd,
 				locStart: options.locStart,
@@ -340,10 +340,7 @@ export async function withPriorParserOptions<T>(
 			updateSnapshot(options, previousDelegation.snapshot);
 			options[PARSER_DELEGATION] = previousDelegation;
 		} else {
-			if (entryOptions) {
-				updateSnapshot(options, entryOptions);
-			}
-
+			updateSnapshot(options, entryOptions);
 			Reflect.deleteProperty(options, PARSER_DELEGATION);
 		}
 	}

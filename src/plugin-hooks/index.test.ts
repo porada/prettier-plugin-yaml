@@ -1,12 +1,49 @@
 import type { Parser, ParserOptions, Plugin } from 'prettier';
+import type { ParserHookName } from '../types/index.d.ts';
 import { format, formatWithCursor } from 'prettier';
 import { parsers as prettierParsers } from 'prettier/plugins/yaml';
 import prettierPluginYAMLJS from 'prettier/plugins/yaml.js';
-import { expect, test, vi } from 'vite-plus/test';
+import { assert, expect, test, vi } from 'vite-plus/test';
 import * as pluginYAML from '../index.ts';
 import { createPriorParserResolver, withPriorParserOptions } from './index.ts';
 
 const TEST_YAML = 'foo: [bar]\n';
+
+async function createDelegationFixture(hook: ParserHookName) {
+	const currentParser = pluginYAML.parsers.yaml;
+	const priorParser: Parser = {
+		...prettierParsers.yaml,
+		locEnd: (node) => prettierParsers.yaml.locEnd(node),
+		locStart: (node) => prettierParsers.yaml.locStart(node),
+		preprocess: (text) => text,
+	};
+	const priorPlugin: Plugin = { parsers: { yaml: priorParser } };
+	const plugins = [priorPlugin, pluginYAML];
+	const options = {
+		astFormat: currentParser.astFormat,
+		locEnd: currentParser.locEnd,
+		locStart: currentParser.locStart,
+		parser: 'yaml',
+		plugins,
+	} as unknown as ParserOptions;
+	const resolvePriorParser = createPriorParserResolver(
+		prettierParsers.yaml.astFormat,
+		currentParser
+	);
+	const resolvedPriorParser = await resolvePriorParser(options, hook);
+
+	assert.isDefined(resolvedPriorParser);
+
+	return {
+		currentParser,
+		options,
+		plugins,
+		priorParser,
+		priorPlugin,
+		resolvedPriorParser,
+		resolvePriorParser,
+	};
+}
 
 test('returns `undefined` without a prior parser', async () => {
 	const resolvePriorParser = createPriorParserResolver(
@@ -219,109 +256,65 @@ test.each([
 );
 
 test('preserves the selected parser name between hooks', async () => {
-	const currentParser = pluginYAML.parsers.yaml;
-	const priorParser: Parser = {
-		...prettierParsers.yaml,
-		preprocess: (text) => text,
-	};
+	const { options, priorParser, resolvedPriorParser, resolvePriorParser } =
+		await createDelegationFixture('preprocess');
 
-	const priorPlugin: Plugin = { parsers: { yaml: priorParser } };
-
-	const resolvePriorParser = createPriorParserResolver(
-		prettierParsers.yaml.astFormat,
-		currentParser
-	);
-
-	const options = {
-		parser: 'yaml',
-		plugins: [priorPlugin, pluginYAML],
-	} as unknown as ParserOptions;
-
-	let result = await resolvePriorParser(options, 'preprocess');
-
-	expect(result?.parser).toBe(priorParser);
+	expect(resolvedPriorParser.parser).toBe(priorParser);
 
 	options.parser = 'yaml-alias';
-	result = await resolvePriorParser(options, 'parse');
+
+	const result = await resolvePriorParser(options, 'parse');
 
 	expect(result?.parser).toBe(priorParser);
 });
 
-test('sets and restores prior parser location functions', async () => {
-	const currentParser = pluginYAML.parsers.yaml;
+test.each([
+	['keeps the prior parser’s', 'parse'],
+	['restores the original', 'preprocess'],
+] as const)('%s location functions after `%s` succeeds', async (_, hook) => {
+	const {
+		currentParser,
+		options,
+		plugins,
+		priorParser,
+		priorPlugin,
+		resolvedPriorParser,
+	} = await createDelegationFixture(hook);
 
-	const locEnd: Parser['locEnd'] = (node) =>
-		prettierParsers.yaml.locEnd(node);
-	const locStart: Parser['locStart'] = (node) =>
-		prettierParsers.yaml.locStart(node);
-
-	const priorParser: Parser = {
-		...prettierParsers.yaml,
-		locEnd,
-		locStart,
-	};
-
-	const plugins: ParserOptions['plugins'] = [];
-
-	const options = {
-		astFormat: currentParser.astFormat,
-		locEnd: currentParser.locEnd,
-		locStart: currentParser.locStart,
-		plugins: [pluginYAML],
-	} as unknown as ParserOptions;
-
-	const originalPlugins = options.plugins;
 	const callback = vi.fn(async (delegatedOptions: ParserOptions) => {
 		await Promise.resolve();
 
-		expect(delegatedOptions.locEnd).toBe(locEnd);
-		expect(delegatedOptions.locStart).toBe(locStart);
+		expect(delegatedOptions.locEnd).toBe(priorParser.locEnd);
+		expect(delegatedOptions.locStart).toBe(priorParser.locStart);
+		expect(delegatedOptions.plugins).toStrictEqual([priorPlugin]);
+
+		return TEST_YAML;
 	});
 
-	await withPriorParserOptions(
-		options,
-		{ lifecycleState: {}, parser: priorParser, plugins },
-		callback
-	);
+	await expect(
+		withPriorParserOptions(options, resolvedPriorParser, callback)
+	).resolves.toBe(TEST_YAML);
+
+	const expectedParser = hook === 'parse' ? priorParser : currentParser;
 
 	expect(callback).toHaveBeenCalledTimes(1);
-	expect(options.locEnd).toBe(currentParser.locEnd);
-	expect(options.locStart).toBe(currentParser.locStart);
-	expect(options.plugins).toBe(originalPlugins);
+	expect(options.astFormat).toBe(currentParser.astFormat);
+	expect(options.locEnd).toBe(expectedParser.locEnd);
+	expect(options.locStart).toBe(expectedParser.locStart);
+	expect(options.plugins).toBe(plugins);
+	expect(resolvedPriorParser.lifecycleState).toStrictEqual({});
 });
 
 test('doesn’t treat delegated options as entry changes for another hook', async () => {
-	const currentParser = pluginYAML.parsers.yaml;
-	const priorParser: Parser = {
-		...prettierParsers.yaml,
-		locEnd: (node) => prettierParsers.yaml.locEnd(node),
-		locStart: (node) => prettierParsers.yaml.locStart(node),
-		preprocess: (text) => text,
-	};
+	const {
+		options,
+		plugins,
+		priorParser,
+		resolvedPriorParser,
+		resolvePriorParser,
+	} = await createDelegationFixture('parse');
 
-	const priorPlugin: Plugin = {
-		parsers: {
-			yaml: priorParser,
-		},
-	};
-
-	const resolvePriorParser = createPriorParserResolver(
-		prettierParsers.yaml.astFormat,
-		currentParser
-	);
-
-	const options = {
-		astFormat: currentParser.astFormat,
-		locEnd: currentParser.locEnd,
-		locStart: currentParser.locStart,
-		parser: 'yaml',
-		plugins: [priorPlugin, pluginYAML],
-	} as unknown as ParserOptions;
-
-	const originalPlugins = options.plugins;
-	const resolvedPriorParser = await resolvePriorParser(options, 'parse');
-
-	expect(resolvedPriorParser?.parser).toBe(priorParser);
+	expect(resolvedPriorParser.parser).toBe(priorParser);
 
 	const callback = vi.fn(async (delegatedOptions: ParserOptions) => {
 		const resolvedPreprocess = await resolvePriorParser(
@@ -333,33 +326,23 @@ test('doesn’t treat delegated options as entry changes for another hook', asyn
 		expect(resolvedPreprocess?.lifecycleState).toStrictEqual({});
 	});
 
-	await withPriorParserOptions(options, resolvedPriorParser!, callback);
+	await withPriorParserOptions(options, resolvedPriorParser, callback);
 
 	expect(callback).toHaveBeenCalledTimes(1);
 	expect(options.locEnd).toBe(priorParser.locEnd);
 	expect(options.locStart).toBe(priorParser.locStart);
-	expect(options.plugins).toBe(originalPlugins);
-	expect(resolvedPriorParser?.lifecycleState).toStrictEqual({});
+	expect(options.plugins).toBe(plugins);
+	expect(resolvedPriorParser.lifecycleState).toStrictEqual({});
 });
 
 test('preserves plugin lists reassigned by prior parsers', async () => {
-	const currentParser = pluginYAML.parsers.yaml;
+	const { options, resolvedPriorParser } =
+		await createDelegationFixture('preprocess');
 	const reassignedPlugins: ParserOptions['plugins'] = [];
-
-	const options = {
-		astFormat: currentParser.astFormat,
-		locEnd: currentParser.locEnd,
-		locStart: currentParser.locStart,
-		plugins: [pluginYAML],
-	} as unknown as ParserOptions;
 
 	await withPriorParserOptions(
 		options,
-		{
-			lifecycleState: {},
-			parser: prettierParsers.yaml,
-			plugins: [],
-		},
+		resolvedPriorParser,
 		async (delegatedOptions) => {
 			await Promise.resolve();
 			delegatedOptions.plugins = reassignedPlugins;
