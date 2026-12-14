@@ -39,12 +39,12 @@ export default function compareYAMLKeys(
  */
 function normalizeNumericSource(source: string, format?: string): string {
 	const sign = source.startsWith('-') ? '-' : '';
-	const unsignedSource = source
+	let unsigned = source
 		.replace(/^[-+]/, '')
 		.replaceAll('_', '')
 		.toLowerCase();
 
-	if (unsignedSource === '.inf') {
+	if (unsigned === '.inf') {
 		return `${sign}inf`;
 	}
 
@@ -52,32 +52,28 @@ function normalizeNumericSource(source: string, format?: string): string {
 	let exponent = 0n;
 
 	if (format === 'BIN' || format === 'HEX' || format === 'OCT') {
-		const prefix = {
-			BIN: '0b',
-			HEX: '0x',
-			OCT: '0o',
-		}[format];
-
-		const digits =
-			format === 'OCT'
-				? unsignedSource.replace(/^0o?/, '')
-				: unsignedSource.slice(2);
-
-		coefficient = BigInt(prefix + digits).toString();
-	} else if (format === 'TIME') {
-		const [integer, fraction = ''] = unsignedSource.split('.');
-		const value = integer!
-			.split(':')
-			.reduce((total, part) => total * 60n + BigInt(part), 0n);
-
-		coefficient = `${value}${fraction}`;
-		exponent = -BigInt(fraction.length);
+		// `BigInt` reads YAML 1.1 octal literals such as `010` as decimal.
+		const literal =
+			format === 'OCT' ? unsigned.replace(/^0o?/, '0o') : unsigned;
+		coefficient = BigInt(literal).toString();
 	} else {
-		const [mantissa, power = '0'] = unsignedSource.split('e');
-		const [integer, fraction = ''] = mantissa!.split('.');
+		const separator = unsigned.indexOf('e');
+
+		if (separator !== -1) {
+			exponent = BigInt(unsigned.slice(separator + 1));
+			unsigned = unsigned.slice(0, separator);
+		}
+
+		const [whole, fraction = ''] = unsigned.split('.');
+		const integer =
+			format === 'TIME'
+				? whole!
+						.split(':')
+						.reduce((total, part) => total * 60n + BigInt(part), 0n)
+				: whole;
 
 		coefficient = `${integer}${fraction}`;
-		exponent = BigInt(power) - BigInt(fraction.length);
+		exponent -= BigInt(fraction.length);
 	}
 
 	coefficient = coefficient.replace(/^0+/, '');

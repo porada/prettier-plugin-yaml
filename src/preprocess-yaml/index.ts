@@ -46,20 +46,46 @@ type TagStringifier = NonNullable<ScalarTag['stringify']>;
  */
 export function createPreprocessState(
 	text: string,
-	options: ParserOptions
+	{
+		cursorOffset,
+		insertPragma,
+		originalText,
+		printer,
+		rangeEnd,
+		rangeStart,
+		requirePragma,
+	}: ParserOptions & { printer?: Pick<Printer, 'insertPragma'> }
 ): PreprocessState {
-	const hasInsertedPragma = detectInsertedPragma(text, options);
+	const skipPragma = !insertPragma || requirePragma;
+	const inserted =
+		!skipPragma &&
+		typeof originalText !== 'string' &&
+		rangeStart === 0 &&
+		rangeEnd === text.length - YAML_PRAGMA_PREFIX.length &&
+		prettierPrinters.yaml.insertPragma!(
+			text.slice(YAML_PRAGMA_PREFIX.length)
+		) === text;
+
+	// Prettier tracks offsets in the original text, before pragma insertion.
+	const sourceLength =
+		typeof originalText === 'string' ? originalText.length : text.length;
+
+	// An unknown inserter can shift error locations even when the text lacks
+	// Prettier’s usual pragma prefix.
+	const canInsert =
+		!skipPragma && (!printer || Boolean(printer.insertPragma));
 
 	return {
-		mayHaveInsertedPragma: detectPossiblePragmaInsertion(
-			options,
-			hasInsertedPragma
-		),
-		preserveSourcePositions: requiresSourcePositionPreservation(
-			text,
-			options,
-			hasInsertedPragma
-		),
+		mayHaveInsertedPragma:
+			canInsert &&
+			(inserted ||
+				printer?.insertPragma !== prettierPrinters.yaml.insertPragma),
+		preserveSourcePositions:
+			(typeof cursorOffset === 'number' && cursorOffset >= 0) ||
+			(typeof rangeStart === 'number' && rangeStart > 0) ||
+			(!inserted &&
+				typeof rangeEnd === 'number' &&
+				rangeEnd < sourceLength),
 		sourceText: text,
 	};
 }
@@ -141,23 +167,15 @@ export default function preprocessYAML(
 	const { BLOCK_FOLDED, BLOCK_LITERAL, PLAIN, QUOTE_DOUBLE, QUOTE_SINGLE } =
 		Scalar;
 
-	const matchedKeyExpression = compilePatternOption(
-		options,
-		'yamlQuoteKeysMatching'
-	);
-
-	const isMatchedKey = matchedKeyExpression
-		? (key: unknown) => matchedKeyExpression.test(String(key))
-		: () => false;
-
-	const matchedValueExpression = compilePatternOption(
+	const keyPattern = compilePatternOption(options, 'yamlQuoteKeysMatching');
+	const valuePattern = compilePatternOption(
 		options,
 		'yamlQuoteValuesMatching'
 	);
 
-	const isMatchedValue = matchedValueExpression
-		? (value: unknown) => matchedValueExpression.test(String(value))
-		: () => false;
+	if (documents.length === 0) {
+		return text;
+	}
 
 	for (const document of documents) {
 		const [error] = document.errors;
@@ -175,7 +193,7 @@ export default function preprocessYAML(
 
 			if (
 				pair.value !== null ||
-				!isMatchedValue(null) ||
+				!valuePattern?.test('null') ||
 				(isMap(collection) &&
 					collection.tag === 'tag:yaml.org,2002:set')
 			) {
@@ -204,12 +222,15 @@ export default function preprocessYAML(
 					: String(value);
 
 			const isKey = key === 'key';
-			const isQuoted = isKey
-				? isMatchedKey(stringValue)
-				: isMatchedValue(stringValue);
+			const pattern = isKey ? keyPattern : valuePattern;
+			const quote =
+				pattern?.test(stringValue) === true ||
+				(isKey
+					? yamlQuoteKeys
+					: typeof value === 'string' && yamlQuoteValues);
 
 			if (typeof value !== 'string') {
-				if (node.tag) {
+				if (!quote || node.tag) {
 					return;
 				}
 
@@ -230,15 +251,23 @@ export default function preprocessYAML(
 					return;
 				}
 
-				if (isQuoted || (isKey && yamlQuoteKeys)) {
-					node.value = stringValue;
-					node.type = QUOTE_DOUBLE;
-				}
-
+				node.value = stringValue;
+				node.type = QUOTE_DOUBLE;
 				return;
 			}
 
 			sourceTypes.set(node, type);
+
+			// In YAML 1.1, a plain `<<` key can merge mappings even if tagged.
+			if (isKey && value === '<<') {
+				node.type = type === PLAIN ? PLAIN : QUOTE_DOUBLE;
+				return;
+			}
+
+			if (quote) {
+				node.type = QUOTE_DOUBLE;
+				return;
+			}
 
 			// A scalar at the document root can use block style even when
 			// collections use flow style. Without `yamlCollectionStyle`, check
@@ -254,86 +283,43 @@ export default function preprocessYAML(
 
 			const isBlock = type === BLOCK_FOLDED || type === BLOCK_LITERAL;
 
-			// For strings that match `QUOTED_ONLY_CHARACTERS`, keep the source
-			// style unless a quoting option applies or double quotes could
-			// prevent data loss. Prettier can trim `U+FEFF` beside line feeds
-			// in plain or single-quoted scalars. With `singleQuote: true`,
-			// `yaml` can single-quote block scalars in flow collections.
-			const requiresQuotes = QUOTED_ONLY_CHARACTERS.test(value);
+			if (!isKey && isBlock && !isInFlowCollection) {
+				return;
+			}
+
 			// For values outside flow collections, `yamlBlockStyle` overrides
-			// the whitespace check. `requiresQuotes` takes priority over both.
-			const hasLineEdgeWhitespace = LINE_EDGE_WHITESPACE.test(value);
-			const preservedType =
-				((type === PLAIN || type === QUOTE_SINGLE) &&
-					value.includes('\n')) ||
-				(isBlock && isInFlowCollection)
-					? QUOTE_DOUBLE
-					: type;
+			// the whitespace check. Required quotes take precedence over both.
+			const requiresQuotes = QUOTED_ONLY_CHARACTERS.test(value);
+			const multiline = value.includes('\n');
 
-			if (isKey) {
-				// In YAML 1.1, even a tagged `<<` key can trigger a merge when
-				// written in plain style. Request plain style only if the
-				// original key was plain.
-				if (value === '<<') {
-					node.type = type === PLAIN ? PLAIN : QUOTE_DOUBLE;
-				} else if (isQuoted || yamlQuoteKeys) {
-					node.type = QUOTE_DOUBLE;
-				} else {
-					node.type =
-						requiresQuotes || hasLineEdgeWhitespace
-							? preservedType
-							: PLAIN;
-				}
-
-				return;
-			}
-
-			if (isQuoted) {
-				node.type = QUOTE_DOUBLE;
-				return;
-			}
-
-			if (isBlock) {
-				if (yamlQuoteValues) {
-					node.type = QUOTE_DOUBLE;
-				} else if (isInFlowCollection) {
-					node.type =
-						requiresQuotes || hasLineEdgeWhitespace
-							? preservedType
-							: PLAIN;
-				}
-
-				return;
-			}
-
-			if (yamlQuoteValues) {
-				node.type = QUOTE_DOUBLE;
-			} else if (requiresQuotes) {
-				node.type = preservedType;
-			} else if (
+			if (
+				!isKey &&
 				yamlBlockStyle &&
 				!isInFlowCollection &&
-				value.includes('\n')
+				multiline &&
+				!requiresQuotes
 			) {
 				node.type =
 					yamlBlockStyle === 'folded' ? BLOCK_FOLDED : BLOCK_LITERAL;
-			} else {
-				node.type = hasLineEdgeWhitespace ? preservedType : PLAIN;
+			} else if (!requiresQuotes && !LINE_EDGE_WHITESPACE.test(value)) {
+				node.type = PLAIN;
+			} else if (
+				(multiline && (type === PLAIN || type === QUOTE_SINGLE)) ||
+				(isBlock && isInFlowCollection)
+			) {
+				// Prettier can trim whitespace beside line feeds in plain or
+				// single-quoted strings. In flow collections, `yaml` can use
+				// single quotes for a block scalar.
+				node.type = QUOTE_DOUBLE;
 			}
 		},
 	};
 
-	for (const document of documents) {
-		visit(document, scalarVisitor);
-	}
-
-	if (documents.length === 0) {
-		return text;
-	}
-
-	// `yaml` writes documents separately. A later document’s directives require
-	// a `...` marker at the end of the preceding document.
 	for (const [index, document] of documents.entries()) {
+		visit(document, scalarVisitor);
+
+		// A later document’s directives require a `...` marker at the end of
+		// the preceding document.
 		const previousDocument = documents[index - 1];
 
 		if (previousDocument && document.directives.toString(document)) {
@@ -500,40 +486,39 @@ function readsBack(
 	{ doc, implicitKey, indent, inFlow }: StringifyContext
 ): boolean {
 	let source: string;
-	let expectedValues: unknown[];
+
+	// In either collection style, an implicit key needs a placeholder value.
+	const expectedValues =
+		indent && implicitKey ? [item.value, '_'] : [item.value];
 
 	// Preserve the document start marker so the parser knows whether a leading
 	// byte order mark belongs to the scalar.
-	const documentStart = doc.directives!.docStart ? '---\n' : '';
+	let prefix = doc.directives!.docStart ? '---\n' : '';
 
 	if (!indent) {
-		source = `${documentStart}${text}`;
-		expectedValues = [item.value];
+		source = `${prefix}${text}`;
 	} else if (inFlow) {
 		source = implicitKey ? `{ ${text}: _ }` : `[ ${text} ]`;
-		expectedValues = implicitKey ? [item.value, '_'] : [item.value];
 	} else {
 		// Put the text in a mapping indented one step less than the text,
 		// matching where `yaml` writes it.
-		let prefix = documentStart;
-		let prefixValues: string[] = [];
-
 		if (indent.length > 2) {
 			prefix = `_:\n${' '.repeat(indent.length - 2)}`;
-			prefixValues = ['_'];
+			expectedValues.unshift('_');
 		} else if (
 			implicitKey &&
 			!(isMap(doc.contents) && doc.contents.items[0]?.key === item)
 		) {
 			// Only the first key of a top-level mapping can start the document.
 			prefix = '_: _\n';
-			prefixValues = ['_', '_'];
+			expectedValues.unshift('_', '_');
 		}
 
 		source = implicitKey ? `${prefix}${text}: _` : `${prefix}_: ${text}`;
-		expectedValues = implicitKey
-			? [...prefixValues, item.value, '_']
-			: [...prefixValues, '_', item.value];
+
+		if (!implicitKey) {
+			expectedValues.unshift('_');
+		}
 	}
 
 	// Include the document’s final line break in case the block scalar
@@ -575,81 +560,6 @@ function compilePatternOption(
 			{ cause: error }
 		);
 	}
-}
-
-/**
- * Checks whether a cursor offset or partial range requires unchanged input.
- */
-function requiresSourcePositionPreservation(
-	text: string,
-	options: ParserOptions,
-	hasInsertedPragma: boolean
-): boolean {
-	const { cursorOffset, originalText, rangeEnd, rangeStart } = options;
-	const sourceLength =
-		typeof originalText === 'string'
-			? originalText.length
-			: text.length - (hasInsertedPragma ? YAML_PRAGMA_PREFIX.length : 0);
-
-	// Prettier tracks cursor and range positions in the original text. A parser
-	// preprocessor can’t return a source map to adjust them.
-	return (
-		(typeof cursorOffset === 'number' && cursorOffset >= 0) ||
-		(typeof rangeStart === 'number' && rangeStart > 0) ||
-		(typeof rangeEnd === 'number' && rangeEnd < sourceLength)
-	);
-}
-
-/**
- * Checks the text and range for the pragma added by Prettier’s YAML printer.
- */
-function detectInsertedPragma(
-	text: string,
-	{
-		insertPragma,
-		originalText,
-		rangeEnd,
-		rangeStart,
-		requirePragma,
-	}: ParserOptions
-): boolean {
-	if (typeof originalText === 'string') {
-		return false;
-	}
-
-	const sourceWithoutPragma = text.slice(YAML_PRAGMA_PREFIX.length);
-
-	return (
-		insertPragma &&
-		!requirePragma &&
-		rangeStart === 0 &&
-		typeof rangeEnd === 'number' &&
-		sourceWithoutPragma.length === rangeEnd &&
-		prettierPrinters.yaml.insertPragma!(sourceWithoutPragma) === text
-	);
-}
-
-/**
- * Checks whether pragma insertion could have shifted source locations.
- */
-function detectPossiblePragmaInsertion(
-	{
-		insertPragma,
-		printer,
-		requirePragma,
-	}: ParserOptions & { printer?: Pick<Printer, 'insertPragma'> },
-	hasInsertedPragma: boolean
-): boolean {
-	if (!insertPragma || requirePragma || (printer && !printer.insertPragma)) {
-		return false;
-	}
-
-	// The text check assumes Prettier’s built-in pragma format. A custom
-	// inserter may shift source positions in other ways.
-	return (
-		printer?.insertPragma !== prettierPrinters.yaml.insertPragma ||
-		hasInsertedPragma
-	);
 }
 
 /**

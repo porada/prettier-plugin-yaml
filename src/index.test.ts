@@ -90,9 +90,15 @@ async function getSyntaxError(promise: Promise<unknown>): Promise<SyntaxError> {
 }
 
 function parseYAML(text: string): unknown[] {
-	return parseAllDocuments(text).map((document) =>
-		document.toJS({ mapAsMap: true })
-	);
+	const documents = parseAllDocuments(text);
+	const errors =
+		'empty' in documents
+			? documents.errors
+			: documents.flatMap((document) => document.errors);
+
+	expect(errors).toStrictEqual([]);
+
+	return documents.map((document) => document.toJS({ mapAsMap: true }));
 }
 
 test('formats YAML', async () => {
@@ -621,6 +627,74 @@ test('supports `yamlQuoteValuesMatching`', async () => {
 		format(outputs.yamlQuoteValues, options.yamlQuoteValues)
 	).resolves.toBe(outputs.yamlQuoteValues);
 });
+
+test('treats a cursor as inactive before a byte order mark and active after it', async () => {
+	const input = '\uFEFFfoo: [bar,baz]\n';
+	const options = {
+		parser: 'yaml' as const,
+		plugins: [pluginYAML],
+		yamlCollectionStyle: 'block' as const,
+	};
+	const expectedAfter = await formatWithCursor(input, {
+		cursorOffset: 1,
+		parser: 'yaml',
+	});
+
+	const before = await formatWithCursor(input, {
+		...options,
+		cursorOffset: 0,
+	});
+	const after = await formatWithCursor(input, {
+		...options,
+		cursorOffset: 1,
+	});
+
+	expect(before.cursorOffset).toBe(-1);
+	expect(before.formatted).toBe('\uFEFFfoo:\n  - bar\n  - baz\n');
+	expect(after.cursorOffset).toBe(expectedAfter.cursorOffset);
+	expect(after.formatted).toBe(expectedAfter.formatted);
+});
+
+test.each([
+	{
+		context: 'after a byte order mark',
+		input: '\uFEFFfoo: [bar, baz]\n',
+		output: '\uFEFFfoo:\n  - bar\n  - baz\n',
+		ranges: () => ({
+			fullRange: { rangeStart: 1 },
+			partialRange: { rangeStart: 2 },
+		}),
+	},
+	{
+		context: 'at a CRLF line ending',
+		input: 'foo: [bar, baz]\r\n',
+		output: 'foo:\n  - bar\n  - baz\n',
+		ranges: (length: number) => ({
+			fullRange: { rangeEnd: length - 1 },
+			partialRange: { rangeEnd: length - 2 },
+		}),
+	},
+])(
+	'applies plugin formatting only to full ranges $context',
+	async ({ input, output: expectedOutput, ranges }) => {
+		const { fullRange, partialRange } = ranges(input.length);
+		const options = {
+			parser: 'yaml' as const,
+			plugins: [pluginYAML],
+			yamlCollectionStyle: 'block' as const,
+		};
+		const expectedPartialOutput = await format(input, {
+			parser: 'yaml',
+			...partialRange,
+		});
+
+		const full = await format(input, { ...options, ...fullRange });
+		const partial = await format(input, { ...options, ...partialRange });
+
+		expect(full).toBe(expectedOutput);
+		expect(partial).toBe(expectedPartialOutput);
+	}
+);
 
 test.each([
 	{
@@ -2005,6 +2079,10 @@ test.each([
 	{
 		input: 'foo: "bar\\nbaz" # Comment\n',
 		output: 'foo: |- # Comment\n  bar\n  baz\n',
+	},
+	{
+		input: 'foo: "bar\\nbaz" # Comment 1\n   # Comment 2\n',
+		output: 'foo: |- # Comment 1  Comment 2\n  bar\n  baz\n',
 	},
 	{
 		input: 'foo: "bar\\n\\n"\n\nbaz: qux\n',

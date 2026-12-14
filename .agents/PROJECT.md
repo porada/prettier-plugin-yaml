@@ -99,6 +99,8 @@ A wrapper that edits text before calling this plugin’s `preprocess` directly g
 
 ### Scalar Styles
 
+When the plugin restyles a string as a block scalar, `yaml` can combine several lines of comments into one comment on the block header.
+
 Default quote removal requests plain style. `yamlBlockStyle` requests folded or literal style for multi-line string values outside flow collections, subject to value quoting. A value is outside flow collections if no enclosing collection uses flow style in the output. The plugin uses `yamlCollectionStyle` when set and otherwise checks the style of each enclosing collection in the parsed document. In a sequence tagged `!!pairs` or `!!omap`, `yaml` resolves an entry such as `- { a: b }` to a pair, leaving no flow mapping around `b`. String mapping keys follow the key quoting options, which request plain or double-quoted style even for folded or literal keys.
 
 If a string key or value contains `U+FEFF`, `U+FFFE`, or `U+FFFF`, the plugin never changes it to plain or block style. Even with `singleQuote: true`, it requests double quotes for a block scalar in a collection written in flow style and for a plain or single-quoted scalar whose parsed value contains a line break. Otherwise, it keeps the source style, so a plain scalar that spans several lines but folds to one stays plain. Options that request double quotes still apply. The final quote style can change when `yaml` or Prettier prints the string.
