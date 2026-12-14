@@ -96,11 +96,11 @@ function createParser(): Parser {
 	return markParserAsOwn(parser);
 }
 
-export const parsers: Plugin['parsers'] = {
+export const parsers = {
 	yaml: createParser(),
-};
+} satisfies NonNullable<Plugin['parsers']>;
 
-export const options: Plugin['options'] = {
+export const options = {
 	yamlBlockStyle: {
 		category: 'YAML',
 		description:
@@ -157,10 +157,10 @@ export const options: Plugin['options'] = {
 		description: 'Quote values that match a regular expression.',
 		type: 'string',
 	},
-};
+} satisfies NonNullable<Plugin['options']>;
 
-export const defaultOptions: Plugin['defaultOptions'] = {
+export const defaultOptions = {
 	useTabs: false,
-};
+} satisfies NonNullable<Plugin['defaultOptions']>;
 
 export type { PluginOptions };

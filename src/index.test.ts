@@ -1,4 +1,4 @@
-import type { Parser, Plugin } from 'prettier';
+import type { Parser, Plugin, SupportOption } from 'prettier';
 import type { PluginOptions } from './index.ts';
 import { format, formatWithCursor } from 'prettier';
 import * as prettierPluginYAML from 'prettier/plugins/yaml';
@@ -14,7 +14,24 @@ test('exposes correct public API', () => {
 	expect(pluginYAML).toHaveProperty('options');
 	expect(pluginYAML).toHaveProperty('parsers');
 
+	expect(pluginYAML.defaultOptions).toHaveProperty('useTabs', false);
 	expect(pluginYAML.parsers).toHaveProperty('yaml');
+
+	expectTypeOf(pluginYAML.defaultOptions.useTabs).toExtend<boolean>();
+	expectTypeOf(pluginYAML.parsers.yaml).toExtend<Parser>();
+
+	function checkOption(key: keyof PluginOptions) {
+		expect(pluginYAML.options).toHaveProperty(key);
+
+		expectTypeOf(pluginYAML.options[key]).toExtend<SupportOption>();
+	}
+
+	checkOption('yamlBlockStyle');
+	checkOption('yamlCollectionStyle');
+	checkOption('yamlQuoteKeys');
+	checkOption('yamlQuoteKeysMatching');
+	checkOption('yamlQuoteValues');
+	checkOption('yamlQuoteValuesMatching');
 
 	expectTypeOf<PluginOptions>().toEqualTypeOf<{
 		yamlBlockStyle?: 'folded' | 'literal' | undefined;

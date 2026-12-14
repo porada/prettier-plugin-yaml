@@ -8,20 +8,10 @@ import { createPriorParserResolver, withPriorParserOptions } from './index.ts';
 
 const TEST_YAML = 'foo: [bar]\n';
 
-function getDirectParser(plugin: typeof pluginYAML): Parser {
-	const parser = plugin.parsers?.yaml;
-
-	if (!parser || typeof parser === 'function') {
-		throw new TypeError('Expected a direct `yaml` parser');
-	}
-
-	return parser;
-}
-
 test('returns `undefined` without a prior parser', async () => {
 	const resolvePriorParser = createPriorParserResolver(
 		prettierParsers.yaml.astFormat,
-		getDirectParser(pluginYAML)
+		pluginYAML.parsers.yaml
 	);
 
 	const options = {
@@ -38,7 +28,7 @@ test('returns `undefined` without a prior parser', async () => {
 });
 
 test('doesn’t resolve canonical parsers for aliased exports', async () => {
-	const currentParser = getDirectParser(pluginYAML);
+	const currentParser = pluginYAML.parsers.yaml;
 	const initializeCanonicalParser = vi.fn(async (): Promise<Parser> => {
 		await Promise.resolve();
 		return prettierParsers.yaml;
@@ -70,7 +60,7 @@ test('doesn’t resolve canonical parsers for aliased exports', async () => {
 test.each(['after this plugin', 'alone', 'before this plugin'] as const)(
 	'runs lazy copied hooks once when placed %s',
 	async (placement) => {
-		const parser = getDirectParser(pluginYAML);
+		const parser = pluginYAML.parsers.yaml;
 		const parse = vi.fn(function (
 			this: Parser,
 			text: string,
@@ -130,7 +120,7 @@ test.each([
 ] as const)(
 	'runs %s after plugin list replacement',
 	async (_, hook, preserveReceiver) => {
-		const parser = getDirectParser(pluginYAML);
+		const parser = pluginYAML.parsers.yaml;
 		const priorHook = vi.fn((text: string, options: ParserOptions) =>
 			parser[hook]!(text, options)
 		);
@@ -174,7 +164,7 @@ test.each([
 );
 
 test('preserves the selected parser name between hooks', async () => {
-	const currentParser = getDirectParser(pluginYAML);
+	const currentParser = pluginYAML.parsers.yaml;
 	const priorParser: Parser = {
 		...prettierParsers.yaml,
 		preprocess: (text) => text,
@@ -203,7 +193,7 @@ test('preserves the selected parser name between hooks', async () => {
 });
 
 test('sets and restores prior parser location functions', async () => {
-	const currentParser = getDirectParser(pluginYAML);
+	const currentParser = pluginYAML.parsers.yaml;
 
 	const locEnd: Parser['locEnd'] = (node) =>
 		prettierParsers.yaml.locEnd(node);
@@ -246,7 +236,7 @@ test('sets and restores prior parser location functions', async () => {
 });
 
 test('doesn’t treat delegated options as entry changes for another hook', async () => {
-	const currentParser = getDirectParser(pluginYAML);
+	const currentParser = pluginYAML.parsers.yaml;
 	const priorParser: Parser = {
 		...prettierParsers.yaml,
 		locEnd: (node) => prettierParsers.yaml.locEnd(node),
@@ -298,7 +288,7 @@ test('doesn’t treat delegated options as entry changes for another hook', asyn
 });
 
 test('preserves plugin lists reassigned by prior parsers', async () => {
-	const currentParser = getDirectParser(pluginYAML);
+	const currentParser = pluginYAML.parsers.yaml;
 	const reassignedPlugins: ParserOptions['plugins'] = [];
 
 	const options = {
@@ -332,8 +322,8 @@ test('matches one copy’s output beside an independent copy', async () => {
 	vi.resetModules();
 
 	const secondPlugin = await import('../index.ts');
-	const firstParser = getDirectParser(firstPlugin);
-	const secondParser = getDirectParser(secondPlugin);
+	const firstParser = firstPlugin.parsers.yaml;
+	const secondParser = secondPlugin.parsers.yaml;
 
 	expect(firstParser.parse).not.toBe(secondParser.parse);
 
@@ -384,7 +374,7 @@ test('rejects prior parsers with incompatible AST formats', async () => {
 });
 
 test('rejects incompatible wrappers before skipping shared hooks', async () => {
-	const currentParser = getDirectParser(pluginYAML);
+	const currentParser = pluginYAML.parsers.yaml;
 	const wrapperPlugin: Plugin = {
 		parsers: {
 			yaml: {
@@ -406,7 +396,7 @@ test('rejects incompatible wrappers before skipping shared hooks', async () => {
 });
 
 test('rejects incompatible wrappers that inherit from the current parser', async () => {
-	const wrapperParser = Object.create(getDirectParser(pluginYAML)) as Parser;
+	const wrapperParser = Object.create(pluginYAML.parsers.yaml) as Parser;
 	wrapperParser.astFormat = 'custom-yaml';
 
 	const wrapperPlugin: Plugin = {
@@ -589,7 +579,7 @@ test('preserves parser lifecycle state after plugin list reassignment', async ()
 });
 
 test('omits resolved lazy plugin copies from prior parser options', async () => {
-	const parser = getDirectParser(pluginYAML);
+	const parser = pluginYAML.parsers.yaml;
 
 	let observedPlugins: ParserOptions['plugins'] | undefined;
 
@@ -682,7 +672,7 @@ test('passes the compatibility options argument to prior parsers', async () => {
 });
 
 test('matches its own output after wrappers that copy the current parser hooks', async () => {
-	const parser = getDirectParser(pluginYAML);
+	const parser = pluginYAML.parsers.yaml;
 	const wrapperPlugin: Plugin = {
 		parsers: {
 			yaml: { ...parser },
@@ -703,7 +693,7 @@ test('matches its own output after wrappers that copy the current parser hooks',
 });
 
 test('continues to prior parsers through copied wrappers', async () => {
-	const parser = getDirectParser(pluginYAML);
+	const parser = pluginYAML.parsers.yaml;
 
 	const priorPlugin: Plugin = {
 		parsers: {
@@ -734,7 +724,7 @@ test('continues to prior parsers through copied wrappers', async () => {
 });
 
 test('avoids recursion through wrappers that inherit from the current parser', async () => {
-	const parser = getDirectParser(pluginYAML);
+	const parser = pluginYAML.parsers.yaml;
 	let parseCallCount = 0;
 
 	const wrapperParser = {
@@ -788,7 +778,7 @@ test.each([
 		vi.resetModules();
 
 		const firstPlugin = await import('../index.ts');
-		const parser = getDirectParser(firstPlugin);
+		const parser = firstPlugin.parsers.yaml;
 
 		if (placement === 'before an independent plugin instance') {
 			vi.resetModules();
@@ -868,7 +858,7 @@ test.each([
 test.each(['alone', 'before this plugin'] as const)(
 	'runs wrapped hooks once when placed %s without a prior parser',
 	async (placement) => {
-		const parser = getDirectParser(pluginYAML);
+		const parser = pluginYAML.parsers.yaml;
 		let parseCallCount = 0;
 		let preprocessCallCount = 0;
 
@@ -923,7 +913,7 @@ test.each(['alone', 'before this plugin'] as const)(
 );
 
 test('applies YAML options only after delegated preprocessing', async () => {
-	const parser = getDirectParser(pluginYAML);
+	const parser = pluginYAML.parsers.yaml;
 	let preprocessCallCount = 0;
 
 	const wrapperPlugin: Plugin = {
@@ -1049,7 +1039,7 @@ test('respects `cursorOffset` with prior parser locations', async () => {
 test.each(['after this plugin', 'alone', 'before this plugin'] as const)(
 	'uses location fields of a copied wrapper placed %s only when it’s selected',
 	async (placement) => {
-		const parser = getDirectParser(pluginYAML);
+		const parser = pluginYAML.parsers.yaml;
 
 		const locEnd = vi.fn(prettierParsers.yaml.locEnd);
 		const locStart = vi.fn(prettierParsers.yaml.locStart);
@@ -1120,7 +1110,7 @@ test.each([
 ] as const)(
 	'preserves wrapper location overrides from %s when placed %s',
 	async (source, placement) => {
-		const parser = getDirectParser(pluginYAML);
+		const parser = pluginYAML.parsers.yaml;
 		const locEnd = vi.fn(prettierParsers.yaml.locEnd);
 		const locStart = vi.fn(prettierParsers.yaml.locStart);
 
@@ -1181,7 +1171,7 @@ test.each([
 ] as const)(
 	'passes location overrides from `%s` wrappers to the prior parser when placed %s',
 	async (hook, placement) => {
-		const parser = getDirectParser(pluginYAML);
+		const parser = pluginYAML.parsers.yaml;
 		const locEnd: Parser['locEnd'] = (node) =>
 			prettierParsers.yaml.locEnd(node);
 		const locStart: Parser['locStart'] = (node) =>
@@ -1268,7 +1258,7 @@ test.each([
 ] as const)(
 	'passes plugin lists from `%s` wrappers to the prior parser when placed %s',
 	async (hook, placement) => {
-		const parser = getDirectParser(pluginYAML);
+		const parser = pluginYAML.parsers.yaml;
 
 		let observedOptions: ParserOptions | undefined;
 		let observedPlugins: ParserOptions['plugins'] | undefined;
@@ -1339,7 +1329,7 @@ test.each([
 );
 
 test('tracks entry option resets without prior preprocessing', async () => {
-	const parser = getDirectParser(pluginYAML);
+	const parser = pluginYAML.parsers.yaml;
 	const priorPlugin: Plugin = {
 		parsers: {
 			yaml: prettierParsers.yaml,
@@ -1379,7 +1369,7 @@ test('tracks entry option resets without prior preprocessing', async () => {
 });
 
 test('preserves entry option resets after rejected parsing', async () => {
-	const parser = getDirectParser(pluginYAML);
+	const parser = pluginYAML.parsers.yaml;
 	const locEnd: Parser['locEnd'] = (node) =>
 		prettierParsers.yaml.locEnd(node);
 	const locStart: Parser['locStart'] = (node) =>
@@ -1464,7 +1454,7 @@ test('preserves entry option resets after rejected parsing', async () => {
 });
 
 test('preserves entry option resets after resolved parsing', async () => {
-	const parser = getDirectParser(pluginYAML);
+	const parser = pluginYAML.parsers.yaml;
 
 	let parseCallCount = 0;
 	let wrapperCallCount = 0;
@@ -1542,7 +1532,7 @@ test('preserves entry option resets after resolved parsing', async () => {
 
 test('restores parser locations when a wrapper rejects after delegated parsing', async () => {
 	const error = new Error();
-	const parser = getDirectParser(pluginYAML);
+	const parser = pluginYAML.parsers.yaml;
 
 	const locEnd: Parser['locEnd'] = (node) =>
 		prettierParsers.yaml.locEnd(node);
@@ -1588,7 +1578,7 @@ test('restores parser locations when a wrapper rejects after delegated parsing',
 });
 
 test('preserves location overrides after a wrapper delegates parsing', async () => {
-	const parser = getDirectParser(pluginYAML);
+	const parser = pluginYAML.parsers.yaml;
 
 	const locEnd: Parser['locEnd'] = (node) =>
 		prettierParsers.yaml.locEnd(node);
@@ -1640,7 +1630,7 @@ test('preserves location overrides after a wrapper delegates parsing', async () 
 });
 
 test('matches the wrapper’s output when it reuses the current `parse` function', async () => {
-	const parser = getDirectParser(pluginYAML);
+	const parser = pluginYAML.parsers.yaml;
 	const wrapperPlugin: Plugin = {
 		parsers: {
 			yaml: {
