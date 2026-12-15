@@ -18,7 +18,7 @@ overrides:
   eslint:peer: '-'
   prettier-plugin-yaml: link:.
   vite-plus>oxfmt: '-'
-  vite-plus>oxlint: 1.96.0
+  vite-plus>oxlint: latest
   vite-plus>tsrs: latest
 
 strictPeerDependencies: true
