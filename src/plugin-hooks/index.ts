@@ -107,9 +107,8 @@ export function createPriorParserResolver(
 }
 
 /**
- * Finds the nearest prior compatible parser, skipping copies of this plugin’s
- * hook. A `preprocess` lookup returns `undefined` if that parser omits the
- * hook, even when an earlier parser defines it.
+ * Finds the next compatible parser without reading the hook. A hook getter can
+ * depend on that parser’s options.
  */
 async function findPriorParser(
 	state: ResolverState,
@@ -147,24 +146,15 @@ async function findPriorParser(
 
 		assertCompatibleParser(name, parser, expectedAstFormat);
 
-		const parserHook = parser[hook];
 		const origin = Reflect.get(parser, PARSER_ORIGIN) as
 			ParserOrigin | undefined;
 
 		// An empty set marks the first match. If it’s a wrapper and the plugin
 		// list is unchanged, its hook is already running, even if a lazy
 		// initializer returns a fresh copy.
-		if (
-			parserHook === currentParser[hook] ||
-			(origin !== undefined &&
-				(omittedPlugins.size === 0 || parserHook === origin[hook]))
-		) {
+		if (origin !== undefined && omittedPlugins.size === 0) {
 			omittedPlugins.add(plugin);
 			continue;
-		}
-
-		if (hook === 'preprocess' && typeof parserHook !== 'function') {
-			return undefined;
 		}
 
 		let nextParser: Promise<ResolvedPriorParser | undefined> | undefined;
@@ -194,6 +184,9 @@ async function findPriorParser(
 					? plugins.filter((plugin) => !omittedPlugins.has(plugin))
 					: plugins;
 			},
+			shouldSkip: (parserHook) =>
+				parserHook === currentParser[hook] ||
+				(origin !== undefined && parserHook === origin[hook]),
 		};
 	}
 
@@ -270,15 +263,27 @@ function updateSnapshot(
 }
 
 /**
- * Runs the prior hook with its settings on the shared options object. Explicit
- * changes to the plugin list or location functions survive errors. A successful
- * parse also keeps any default location functions the hook leaves in place.
+ * Passes the prior parser’s hook and options to the callback. Skips reused
+ * hooks and falls back if the parser or hook is missing.
+ *
+ * After a successful `parse`, the caller’s options retain the location
+ * functions in effect when the hook returned. Explicit changes to the plugin
+ * list or location functions survive errors.
  */
 export async function withPriorParserOptions<T>(
 	options: ParserOptionsWithDelegation,
-	priorParser: ResolvedPriorParser,
-	callback: (options: ParserOptions) => T
-): Promise<Awaited<T>> {
+	priorParser: ResolvedPriorParser | undefined,
+	callback: (
+		options: ParserOptions,
+		parser: Parser,
+		hook: NonNullable<Parser[ParserHookName]>
+	) => Promise<T> | T,
+	fallback?: () => Promise<T> | T
+): Promise<T | undefined> {
+	if (!priorParser) {
+		return fallback?.();
+	}
+
 	const { astFormat, locEnd, locStart, plugins } = options;
 	const previousDelegation = options[PARSER_DELEGATION];
 	previousDelegation?.syncOptions();
@@ -309,18 +314,26 @@ export async function withPriorParserOptions<T>(
 	options[PARSER_DELEGATION] = context;
 
 	let parsedLocations: Pick<ParserOptions, 'locEnd' | 'locStart'> | undefined;
+	let skipHook: boolean | undefined;
 
 	try {
-		const result = await callback(options);
+		const hook = parser[delegation.hook];
 
-		if (delegation.hook === 'parse') {
-			parsedLocations = {
-				locEnd: options.locEnd,
-				locStart: options.locStart,
-			};
+		// Older resolvers omit `shouldSkip` because they skip reused hooks.
+		skipHook = priorParser.shouldSkip?.(hook);
+
+		if (!skipHook && typeof hook === 'function') {
+			const result = await callback(options, parser, hook);
+
+			if (delegation.hook === 'parse') {
+				parsedLocations = {
+					locEnd: options.locEnd,
+					locStart: options.locStart,
+				};
+			}
+
+			return result;
 		}
-
-		return result;
 	} finally {
 		context.syncOptions();
 
@@ -344,6 +357,18 @@ export async function withPriorParserOptions<T>(
 			Reflect.deleteProperty(options, PARSER_DELEGATION);
 		}
 	}
+
+	// A missing hook stops the search. Only a reused hook delegates further.
+	if (skipHook) {
+		return withPriorParserOptions(
+			options,
+			await delegation.resolveNext(),
+			callback,
+			fallback
+		);
+	}
+
+	return fallback?.();
 }
 
 /**

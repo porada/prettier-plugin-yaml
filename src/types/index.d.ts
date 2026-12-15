@@ -78,4 +78,5 @@ export type ResolvedPriorParser = {
 	>;
 	parser: Parser;
 	plugins: ParserOptions['plugins'];
+	shouldSkip?: (hook: Parser[ParserHookName]) => boolean;
 };

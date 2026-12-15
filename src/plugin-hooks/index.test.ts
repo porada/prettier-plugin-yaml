@@ -112,18 +112,12 @@ test('doesn’t resolve canonical parsers for aliased exports', async () => {
 		parsers: { 'yaml-alias': currentParser },
 	};
 
-	const resolvePriorParser = createPriorParserResolver(
-		prettierParsers.yaml.astFormat,
-		currentParser
-	);
-
-	const options = {
+	const output = await format(TEST_YAML, {
 		parser: 'yaml-alias',
 		plugins: [canonicalPlugin, aliasPlugin],
-	} as unknown as ParserOptions;
+	});
 
-	await expect(resolvePriorParser(options, 'parse')).resolves.toBeUndefined();
-
+	expect(output).toBe(TEST_YAML);
 	expect(initializeCanonicalParser).not.toHaveBeenCalled();
 });
 
@@ -483,12 +477,14 @@ test('passes compatible options to prior parsers', async () => {
 	expect(observedPrintWidth).toBe(80);
 });
 
-test('calls prior hooks with their parser as `this`', async () => {
+test('binds `this` to the prior parser even when its hooks shadow `call`', async () => {
 	const parser = {
 		...prettierParsers.yaml,
 		parse: vi.fn(prettierParsers.yaml.parse),
 		preprocess: vi.fn((text: string) => text),
 	};
+	Object.defineProperty(parser.parse, 'call', { value: undefined });
+	Object.defineProperty(parser.preprocess, 'call', { value: undefined });
 
 	await format(TEST_YAML, {
 		parser: 'yaml',
@@ -499,22 +495,69 @@ test('calls prior hooks with their parser as `this`', async () => {
 	expect(parser.parse.mock.contexts[0]).toBe(parser);
 });
 
-test('lets the `parse` getter capture the prior parser’s `locStart`', async () => {
+test('passes the prior parser to the callback when `shouldSkip` is absent', async () => {
+	const { options, priorParser, resolvedPriorParser } =
+		await createDelegationFixture('parse');
+	delete resolvedPriorParser.shouldSkip;
+
+	await expect(
+		withPriorParserOptions(
+			options,
+			resolvedPriorParser,
+			(_, receiver) => receiver
+		)
+	).resolves.toBe(priorParser);
+});
+
+test.each(['parse', 'preprocess'] as const)(
+	'restores the caller’s options when the prior `%s` getter throws',
+	async (hook) => {
+		const {
+			currentParser,
+			options,
+			plugins,
+			priorParser,
+			priorPlugin,
+			resolvedPriorParser,
+		} = await createDelegationFixture(hook);
+		const error = new Error();
+		const readHook = vi.fn(() => {
+			expect(options.locStart).toBe(priorParser.locStart);
+			expect(options.locEnd).toBe(priorParser.locEnd);
+			expect(options.plugins).toStrictEqual([priorPlugin]);
+
+			throw error;
+		});
+		Object.defineProperty(priorParser, hook, { get: readHook });
+
+		await expect(
+			withPriorParserOptions(
+				options,
+				resolvedPriorParser,
+				() => undefined
+			)
+		).rejects.toBe(error);
+
+		expect(readHook).toHaveBeenCalledTimes(1);
+		expect(options.astFormat).toBe(currentParser.astFormat);
+		expect(options.locStart).toBe(currentParser.locStart);
+		expect(options.locEnd).toBe(currentParser.locEnd);
+		expect(options.plugins).toBe(plugins);
+	}
+);
+
+test('reads `parse` once with the prior parser’s `locStart` in effect', async () => {
 	let sharedOptions: ParserOptions | undefined;
-	let observedLocStart: Parser['locStart'] | undefined;
 	const locStart: Parser['locStart'] = (node) =>
 		prettierParsers.yaml.locStart(node);
-
+	const readParse = vi.fn(() => sharedOptions?.locStart);
+	const parse = vi.fn(prettierParsers.yaml.parse);
 	const parser: Parser = {
 		...prettierParsers.yaml,
 		locStart,
-		get parse(): Parser['parse'] {
-			const lookupLocStart = sharedOptions?.locStart;
-
-			return (text, options) => {
-				observedLocStart = lookupLocStart;
-				return prettierParsers.yaml.parse(text, options);
-			};
+		get parse() {
+			readParse();
+			return parse;
 		},
 		preprocess(text, options) {
 			sharedOptions = options;
@@ -527,7 +570,10 @@ test('lets the `parse` getter capture the prior parser’s `locStart`', async ()
 		plugins: [{ parsers: { yaml: parser } }, pluginYAML],
 	});
 
-	expect(observedLocStart).toBe(locStart);
+	expect(readParse).toHaveBeenCalledTimes(1);
+	expect(readParse).toHaveReturnedWith(locStart);
+	expect(parse).toHaveBeenCalledTimes(1);
+	expect(parse.mock.contexts[0]).toBe(parser);
 });
 
 test('shares options between prior `preprocess` and `parse` hooks', async () => {
@@ -756,7 +802,7 @@ test('doesn’t initialize shadowed lazy parsers', async () => {
 	expect(initializeParser).not.toHaveBeenCalled();
 });
 
-test('passes the compatibility options argument to prior parsers', async () => {
+test('passes the same options as arguments two and three to the prior `parse` hook', async () => {
 	const parse = vi.fn(
 		(
 			text: string,
@@ -765,7 +811,7 @@ test('passes the compatibility options argument to prior parsers', async () => {
 		) => prettierParsers.yaml.parse(text, compatibilityOptions ?? options)
 	);
 
-	const legacyPlugin: Plugin = {
+	const customPlugin: Plugin = {
 		parsers: {
 			yaml: {
 				...prettierParsers.yaml,
@@ -776,13 +822,14 @@ test('passes the compatibility options argument to prior parsers', async () => {
 
 	await format(TEST_YAML, {
 		parser: 'yaml',
-		plugins: [legacyPlugin, pluginYAML],
+		plugins: [customPlugin, pluginYAML],
 	});
 
 	expect(parse).toHaveBeenCalledTimes(1);
 
 	const [, options, compatibilityOptions] = parse.mock.calls[0]!;
 
+	expect(options).toHaveProperty('parser', 'yaml');
 	expect(compatibilityOptions).toBe(options);
 });
 
@@ -1468,9 +1515,12 @@ test('tracks entry option resets without prior preprocessing', async () => {
 		plugins: [priorPlugin, pluginYAML],
 	} as unknown as ParserOptions;
 
-	await expect(
-		resolvePriorParser(options, 'preprocess')
-	).resolves.toBeUndefined();
+	const prior = await resolvePriorParser(options, 'preprocess');
+	const preprocess = vi.fn();
+
+	await withPriorParserOptions(options, prior, preprocess);
+
+	expect(preprocess).not.toHaveBeenCalled();
 
 	options.locEnd = parser.locEnd;
 	options.locStart = parser.locStart;

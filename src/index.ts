@@ -22,22 +22,17 @@ function createParser(): Parser {
 	): Promise<unknown> {
 		const prior = await resolvePriorParser(options, 'parse');
 
-		if (
-			!prior ||
-			typeof prior.parser.parse !== 'function' ||
-			prior.parser.parse === parse
-		) {
-			return prettierParsers.yaml.parse(text, options);
-		}
-
-		// Read `parse` again so a getter sees the prior parser’s location
-		// functions. Older parsers expect options in the third argument.
-		return withPriorParserOptions(options, prior, (settings) =>
-			(prior.parser.parse as ParseWithCompatibility)(
-				text,
-				settings,
-				settings
-			)
+		// `parse` can take options as its second or third argument.
+		return withPriorParserOptions(
+			options,
+			prior,
+			(settings, parser, hook) =>
+				Reflect.apply(hook as ParseWithCompatibility, parser, [
+					text,
+					settings,
+					settings,
+				]),
+			(): unknown => prettierParsers.yaml.parse(text, options)
 		);
 	}
 
@@ -49,17 +44,17 @@ function createParser(): Parser {
 			? undefined
 			: createPreprocessState(text, options);
 		const prior = await resolvePriorParser(options, 'preprocess');
-		const hook = prior?.parser.preprocess;
-
 		const input =
-			prior && typeof hook === 'function' && hook !== preprocess
-				? await withPriorParserOptions(
-						options,
-						prior,
-						(settings): Promise<string> | string =>
-							hook.call(prior.parser, text, settings)
+			(await withPriorParserOptions(
+				options,
+				prior,
+				(settings, parser, hook): Promise<string> | string =>
+					Reflect.apply(
+						hook as NonNullable<Parser['preprocess']>,
+						parser,
+						[text, settings]
 					)
-				: text;
+			)) ?? text;
 
 		return state ? preprocessYAML(input, options, state) : input;
 	}
