@@ -202,10 +202,10 @@ importers:
     devDependencies:
       '@standard-config/oxlint':
         specifier: ^2.17.0
-        version: 2.17.0(@standard-config/oxlint-stylistic@2.17.0)(oxlint@1.98.0(vite-plus@1.10.0(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1)))
+        version: 2.17.0(@standard-config/oxlint-stylistic@2.17.1)(oxlint@1.98.0(vite-plus@1.10.0(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1)))
       '@standard-config/oxlint-stylistic':
-        specifier: ^2.17.0
-        version: 2.17.0(@standard-config/oxlint@2.17.0)(oxlint@1.98.0(vite-plus@1.10.0(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1)))(typescript@6.0.3)
+        specifier: ^2.17.1
+        version: 2.17.1(@standard-config/oxlint@2.17.0)(oxlint@1.98.0(vite-plus@1.10.0(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1)))(typescript@6.0.3)
       '@standard-config/prettier':
         specifier: ^1.23.1
         version: 1.23.1(prettier@3.10.3)
@@ -573,8 +573,8 @@ packages:
     engines: {node: ^v12.20.0 || ^14.13.0 || >=16.0.0}
     hasBin: true
 
-  '@standard-config/oxlint-stylistic@2.17.0':
-    resolution: {integrity: sha512-PbKep+Oo6g5NC42gtVlyn30wWYGBu9oeb2F98SciNWnA1nwb04gTUPT2eulULohmdQ2DHJPe4VuLVlHVTwik1Q==}
+  '@standard-config/oxlint-stylistic@2.17.1':
+    resolution: {integrity: sha512-M/BEIiQvJfrQ0Cxgn2l3eTX/C2sAlMrAMdnJlvFZASOKHb3uyiIWkR0iyuoHxrufY34UIWxaj/dUy/zt3j1sNw==}
     engines: {node: '>=22'}
     peerDependencies:
       '@standard-config/oxlint': ^2.0.1
@@ -635,8 +635,8 @@ packages:
     cpu: [arm64]
     os: [darwin]
 
-  '@tsrs/darwin-arm64@7.1.0-rc.4':
-    resolution: {integrity: sha512-lURTnUpShqa6uD23hEal3+IrQDLQ9D/0x2VI0k1lMremoIeDlN1Blu2KANz3uuHeanRgvtBMgwge5xHZz38nJA==}
+  '@tsrs/darwin-arm64@7.1.0-rc.5':
+    resolution: {integrity: sha512-aQ3DaVQvjWqUvCOdnGQyn5bQyu5PqWWHp5jQUEpyy6u1CtZE5omlc9a9V+1HKTdA6B/mAyAKsMMFAT3LOvdWOA==}
     engines: {node: '>=16.20.0'}
     cpu: [arm64]
     os: [darwin]
@@ -647,8 +647,8 @@ packages:
     cpu: [x64]
     os: [darwin]
 
-  '@tsrs/darwin-x64@7.1.0-rc.4':
-    resolution: {integrity: sha512-puQdLK/GrgeUgndWlwBCTvDapSoLg5I1bK58b6l/6Y6W8B7X9rlbzR/T2A4V3NlgKf1Yl1AC/nMn9191w18Ysw==}
+  '@tsrs/darwin-x64@7.1.0-rc.5':
+    resolution: {integrity: sha512-ovs5JXIgkdLVsFMcUfENjwNWMGvSpDwhRtgxflfNh/0S7AhSzpz/TrAP0n5iHBWE8Vxku4bUG7dTISdC46bbrA==}
     engines: {node: '>=16.20.0'}
     cpu: [x64]
     os: [darwin]
@@ -660,8 +660,8 @@ packages:
     os: [linux]
     libc: [glibc]
 
-  '@tsrs/linux-arm64-gnu@7.1.0-rc.4':
-    resolution: {integrity: sha512-fsO8XCuw7vhlem30YmRRWN/su6a4ExIS4yo1XfXzRYIsLf1xjgoowW8Z9fwyn1eDaoHhp0Gf8MJO2Z4Qo8uQ4A==}
+  '@tsrs/linux-arm64-gnu@7.1.0-rc.5':
+    resolution: {integrity: sha512-NUwJuK+tzQJMTZdjn+70F0YN54Fzf1n06w3hZUOvVBQFVNeMX9qStZ/m9tRuhXzPvlyfks4nH/d5LbFcNaNlPw==}
     engines: {node: '>=16.20.0'}
     cpu: [arm64]
     os: [linux]
@@ -674,8 +674,8 @@ packages:
     os: [linux]
     libc: [musl]
 
-  '@tsrs/linux-arm64-musl@7.1.0-rc.4':
-    resolution: {integrity: sha512-3Taho+mJlEaumlPb5iphxHzimVSHyOYvNMPddPqPFprRdvc+t8pWg+pKF61bPX0sAM7zZ2utTLN1EWatnfyfpQ==}
+  '@tsrs/linux-arm64-musl@7.1.0-rc.5':
+    resolution: {integrity: sha512-4j7dMK2+y2wHBZ8uWSpK3I1EZKJ6oUcOgg1lCYTTSv7kgoOyFeD9ZA88JRu+Jplr27D9PvUbvNwFTWDZXJvmiA==}
     engines: {node: '>=16.20.0'}
     cpu: [arm64]
     os: [linux]
@@ -688,8 +688,8 @@ packages:
     os: [linux]
     libc: [glibc]
 
-  '@tsrs/linux-x64-gnu@7.1.0-rc.4':
-    resolution: {integrity: sha512-zhT4y88aiGjwR8uKEyHX59MvjedMwnFUHrjN+tpvb5FhU2x/pDeZMbX7is2eDR/M4rKCruDpb5ldq/xlXzUUMw==}
+  '@tsrs/linux-x64-gnu@7.1.0-rc.5':
+    resolution: {integrity: sha512-3CCnVIg9t/1cZen3dHOrFQ1XI643Rs2e63I54o1Eiw3lfiuSKlovCr5UhdZTBJoXNnCABIX7iJePr2LOqYx2nA==}
     engines: {node: '>=16.20.0'}
     cpu: [x64]
     os: [linux]
@@ -702,8 +702,8 @@ packages:
     os: [linux]
     libc: [musl]
 
-  '@tsrs/linux-x64-musl@7.1.0-rc.4':
-    resolution: {integrity: sha512-h7w7tUA9xQRw7swL0fJoGcl9G5Ys7ZCUSUqg69uRSyNRmiQ6RS+gPDiGM66xG1FztoiHxFLwaWida1+bs9gbEQ==}
+  '@tsrs/linux-x64-musl@7.1.0-rc.5':
+    resolution: {integrity: sha512-RnbnCuO5l+/lXbqGpmcEyDYfEd91PQ/jPg3XwE1KCHTFCHBgAXe1rzaXuxmfTh4eLQcKbAuWSHhoi0IncI4fFA==}
     engines: {node: '>=16.20.0'}
     cpu: [x64]
     os: [linux]
@@ -715,8 +715,8 @@ packages:
     cpu: [arm64]
     os: [win32]
 
-  '@tsrs/win32-arm64@7.1.0-rc.4':
-    resolution: {integrity: sha512-NAnnhiPTGvC6G/CKojbysfQxYQLVW9FgBuZgSfM98ZPVy0IOO6Tjl/lltY9JfOiQl0nHMlUxJ/fC3Coh4ORl8A==}
+  '@tsrs/win32-arm64@7.1.0-rc.5':
+    resolution: {integrity: sha512-AarprvHG3wldRBsYp4X4Y6CYDmj16lMoumZyDcA1WxSdk2y3GbbDntyAuGazmiJdo1hBw8sgwOOqG+4BsZobJg==}
     engines: {node: '>=16.20.0'}
     cpu: [arm64]
     os: [win32]
@@ -727,8 +727,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@tsrs/win32-x64@7.1.0-rc.4':
-    resolution: {integrity: sha512-TcazP783qpNvNZYO2Ps7tkC1KpoqabzQ3dYqZR6ywXVpRDoNA9HwJjvVN1jmEW64TmrTApGZcbRzGBMI/wPXhA==}
+  '@tsrs/win32-x64@7.1.0-rc.5':
+    resolution: {integrity: sha512-IM86k72cyhEzFz4SrNS2CvAeh+Psn2DulOOUW9OCKgzjv4hXfXDGTRZO6XoWnrgOPyp192Bhouc+LAR7HCzD3w==}
     engines: {node: '>=16.20.0'}
     cpu: [x64]
     os: [win32]
@@ -1361,8 +1361,8 @@ packages:
     engines: {node: '>=16.20.0'}
     hasBin: true
 
-  tsrs@7.1.0-rc.4:
-    resolution: {integrity: sha512-cYdi6Igv2A1dlXwXtmPwMqj9Ndx/4s7QSujUkomrqyDRJSR5twcFnrC9d+ijsEkeXJbvGN7gMGDE9Yt1gs9K5A==}
+  tsrs@7.1.0-rc.5:
+    resolution: {integrity: sha512-XUutShrkHulq1oWJQWldEAL7/R6Cgy3PZV3jroYygOjHdlJpql9rEbdPj/kflE/0lTeHXJDHYoyz7s42FIjmmw==}
     engines: {node: '>=16.20.0'}
     hasBin: true
 
@@ -1652,23 +1652,23 @@ snapshots:
       '@reteps/dockerfmt-linux-arm64': 0.5.4
       '@reteps/dockerfmt-linux-x64': 0.5.4
 
-  '@standard-config/oxlint-stylistic@2.17.0(@standard-config/oxlint@2.17.0)(oxlint@1.98.0(vite-plus@1.10.0(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1)))(typescript@6.0.3)':
+  '@standard-config/oxlint-stylistic@2.17.1(@standard-config/oxlint@2.17.0)(oxlint@1.98.0(vite-plus@1.10.0(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1)))(typescript@6.0.3)':
     dependencies:
       '@stylistic/eslint-plugin': 6.1.0(oxlint@1.98.0(vite-plus@1.10.0(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1)))
       eslint-plugin-perfectionist: 5.14.0(typescript@6.0.3)
       oxlint: 1.98.0(vite-plus@1.10.0(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1))
     optionalDependencies:
-      '@standard-config/oxlint': 2.17.0(@standard-config/oxlint-stylistic@2.17.0)(oxlint@1.98.0(vite-plus@1.10.0(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1)))
+      '@standard-config/oxlint': 2.17.0(@standard-config/oxlint-stylistic@2.17.1)(oxlint@1.98.0(vite-plus@1.10.0(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1)))
     transitivePeerDependencies:
       - '@typescript/native'
       - supports-color
       - typescript
 
-  '@standard-config/oxlint@2.17.0(@standard-config/oxlint-stylistic@2.17.0)(oxlint@1.98.0(vite-plus@1.10.0(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1)))':
+  '@standard-config/oxlint@2.17.0(@standard-config/oxlint-stylistic@2.17.1)(oxlint@1.98.0(vite-plus@1.10.0(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1)))':
     dependencies:
       oxlint: 1.98.0(vite-plus@1.10.0(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1))
     optionalDependencies:
-      '@standard-config/oxlint-stylistic': 2.17.0(@standard-config/oxlint@2.17.0)(oxlint@1.98.0(vite-plus@1.10.0(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1)))(typescript@6.0.3)
+      '@standard-config/oxlint-stylistic': 2.17.1(@standard-config/oxlint@2.17.0)(oxlint@1.98.0(vite-plus@1.10.0(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1)))(typescript@6.0.3)
 
   '@standard-config/prettier@1.23.1(prettier@3.10.3)':
     dependencies:
@@ -1713,49 +1713,49 @@ snapshots:
   '@tsrs/darwin-arm64@7.1.0-rc.1':
     optional: true
 
-  '@tsrs/darwin-arm64@7.1.0-rc.4':
+  '@tsrs/darwin-arm64@7.1.0-rc.5':
     optional: true
 
   '@tsrs/darwin-x64@7.1.0-rc.1':
     optional: true
 
-  '@tsrs/darwin-x64@7.1.0-rc.4':
+  '@tsrs/darwin-x64@7.1.0-rc.5':
     optional: true
 
   '@tsrs/linux-arm64-gnu@7.1.0-rc.1':
     optional: true
 
-  '@tsrs/linux-arm64-gnu@7.1.0-rc.4':
+  '@tsrs/linux-arm64-gnu@7.1.0-rc.5':
     optional: true
 
   '@tsrs/linux-arm64-musl@7.1.0-rc.1':
     optional: true
 
-  '@tsrs/linux-arm64-musl@7.1.0-rc.4':
+  '@tsrs/linux-arm64-musl@7.1.0-rc.5':
     optional: true
 
   '@tsrs/linux-x64-gnu@7.1.0-rc.1':
     optional: true
 
-  '@tsrs/linux-x64-gnu@7.1.0-rc.4':
+  '@tsrs/linux-x64-gnu@7.1.0-rc.5':
     optional: true
 
   '@tsrs/linux-x64-musl@7.1.0-rc.1':
     optional: true
 
-  '@tsrs/linux-x64-musl@7.1.0-rc.4':
+  '@tsrs/linux-x64-musl@7.1.0-rc.5':
     optional: true
 
   '@tsrs/win32-arm64@7.1.0-rc.1':
     optional: true
 
-  '@tsrs/win32-arm64@7.1.0-rc.4':
+  '@tsrs/win32-arm64@7.1.0-rc.5':
     optional: true
 
   '@tsrs/win32-x64@7.1.0-rc.1':
     optional: true
 
-  '@tsrs/win32-x64@7.1.0-rc.4':
+  '@tsrs/win32-x64@7.1.0-rc.5':
     optional: true
 
   '@types/aria-query@5.0.4': {}
@@ -2289,16 +2289,16 @@ snapshots:
       '@tsrs/win32-arm64': 7.1.0-rc.1
       '@tsrs/win32-x64': 7.1.0-rc.1
 
-  tsrs@7.1.0-rc.4:
+  tsrs@7.1.0-rc.5:
     optionalDependencies:
-      '@tsrs/darwin-arm64': 7.1.0-rc.4
-      '@tsrs/darwin-x64': 7.1.0-rc.4
-      '@tsrs/linux-arm64-gnu': 7.1.0-rc.4
-      '@tsrs/linux-arm64-musl': 7.1.0-rc.4
-      '@tsrs/linux-x64-gnu': 7.1.0-rc.4
-      '@tsrs/linux-x64-musl': 7.1.0-rc.4
-      '@tsrs/win32-arm64': 7.1.0-rc.4
-      '@tsrs/win32-x64': 7.1.0-rc.4
+      '@tsrs/darwin-arm64': 7.1.0-rc.5
+      '@tsrs/darwin-x64': 7.1.0-rc.5
+      '@tsrs/linux-arm64-gnu': 7.1.0-rc.5
+      '@tsrs/linux-arm64-musl': 7.1.0-rc.5
+      '@tsrs/linux-x64-gnu': 7.1.0-rc.5
+      '@tsrs/linux-x64-musl': 7.1.0-rc.5
+      '@tsrs/win32-arm64': 7.1.0-rc.5
+      '@tsrs/win32-x64': 7.1.0-rc.5
 
   typescript@6.0.3: {}
 
@@ -2315,7 +2315,7 @@ snapshots:
       '@vitest/spy': 5.1.2
       '@vitest/utils': 5.1.2
       oxlint: 1.98.0(vite-plus@1.10.0(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1))
-      tsrs: 7.1.0-rc.4
+      tsrs: 7.1.0-rc.5
       vite: '@voidzero-dev/vite-plus-core@8.4.2000(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1)'
       vitest: 5.1.2(@vitest/browser-preview@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(publint@0.3.25)(typescript@6.0.3)(yaml@2.9.1))
     optionalDependencies:
