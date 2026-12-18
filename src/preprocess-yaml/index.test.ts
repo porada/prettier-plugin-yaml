@@ -15,6 +15,33 @@ function preprocess(
 	);
 }
 
+function mockParsedDocuments(
+	edit: (
+		documents: ReturnType<typeof parseAllDocuments>,
+		yaml: typeof YAML
+	) => void
+) {
+	vi.resetModules();
+	vi.doMock(import('yaml'), async (importOriginal) => {
+		const yaml = await importOriginal();
+
+		return {
+			...yaml,
+			parseAllDocuments: new Proxy(yaml.parseAllDocuments, {
+				apply(
+					parse,
+					_receiver,
+					args: Parameters<typeof parseAllDocuments>
+				) {
+					const documents = parse(...args);
+					edit(documents, yaml);
+					return documents;
+				},
+			}),
+		};
+	});
+}
+
 function getSyntaxError(callback: () => unknown): SyntaxError {
 	try {
 		callback();
@@ -383,32 +410,20 @@ test('preserves numeric precision', () => {
 });
 
 test('stringifies numeric scalars without source text', async () => {
-	const input = 'foo: 1\nbar: 0.5\n';
+	const input = 'foo: +1\nbar: +0.5\n';
 
-	vi.resetModules();
-	vi.doMock('yaml', async (importOriginal) => {
-		const yaml = await importOriginal<typeof YAML>();
+	expect(preprocess(input)).toBe(input);
 
-		return {
-			...yaml,
-			parseAllDocuments: (
-				...args: Parameters<typeof parseAllDocuments>
-			) => {
-				const documents = yaml.parseAllDocuments(...args);
-
-				for (const document of documents) {
-					yaml.visit(document, {
-						Scalar(_key, node) {
-							if (typeof node.value === 'number') {
-								delete node.source;
-							}
-						},
-					});
-				}
-
-				return documents;
-			},
-		};
+	mockParsedDocuments((documents, yaml) => {
+		for (const document of documents) {
+			yaml.visit(document, {
+				Scalar(_key, node) {
+					if (typeof node.value === 'number') {
+						delete node.source;
+					}
+				},
+			});
+		}
 	});
 
 	try {
@@ -416,7 +431,7 @@ test('stringifies numeric scalars without source text', async () => {
 		const options = {} as unknown as ParserOptions;
 		const output = preprocessWithoutSource(input, options);
 
-		expect(output).toBe(input);
+		expect(output).toBe('foo: 1\nbar: 0.5\n');
 	} finally {
 		vi.doUnmock('yaml');
 		vi.resetModules();
@@ -682,20 +697,20 @@ test('leaves omitted values unquoted unless the pattern matches `null`', () => {
 
 test.each([
 	{
-		input: 'foo: !!set\n  a: null\n  b: ~\nbar: null\n',
-		output: 'foo: !!set\n  ? a\n  ? b\nbar: "null"\n',
+		input: 'foo: !!set\n  bar: null\n  baz: ~\nqux: null\n',
+		output: 'foo: !!set\n  ? bar\n  ? baz\nqux: "null"\n',
 	},
 	{
-		input: 'foo: !!set\n  a:\nbar:\n',
-		output: 'foo: !!set\n  ? a\nbar: "null"\n',
+		input: 'foo: !!set\n  bar:\nbaz:\n',
+		output: 'foo: !!set\n  ? bar\nbaz: "null"\n',
 	},
 	{
-		input: 'foo: !!set { a: null }\nbar: { baz: null }\n',
-		output: 'foo: !!set { a }\nbar: { baz: "null" }\n',
+		input: 'foo: !!set { bar: null }\nbaz: { qux: null }\n',
+		output: 'foo: !!set { bar }\nbaz: { qux: "null" }\n',
 	},
 	{
-		input: 'foo: !!set\n  ? a # Comment\nbar:\n  ? b\n',
-		output: 'foo: !!set\n  ? a # Comment\nbar:\n  b: "null"\n',
+		input: 'foo: !!set\n  ? bar # Comment\nbaz:\n  ? qux\n',
+		output: 'foo: !!set\n  ? bar # Comment\nbaz:\n  qux: "null"\n',
 	},
 ])(
 	'leaves `!!set` values unquoted when the pattern matches `null`',
@@ -880,29 +895,16 @@ test('preserves empty streams with YAML errors', () => {
 test('omits the source location when the YAML parser supplies no position', async () => {
 	let yamlError: YAML.YAMLParseError | undefined;
 
-	vi.resetModules();
-	vi.doMock('yaml', async (importOriginal) => {
-		const yaml = await importOriginal<typeof YAML>();
+	mockParsedDocuments((documents, yaml) => {
+		yamlError = new yaml.YAMLParseError(
+			[-1, -1],
+			'IMPOSSIBLE',
+			'Unexpected error'
+		);
 
-		return {
-			...yaml,
-			parseAllDocuments: (
-				...args: Parameters<typeof yaml.parseAllDocuments>
-			) => {
-				const documents = yaml.parseAllDocuments(...args);
-				yamlError = new yaml.YAMLParseError(
-					[-1, -1],
-					'IMPOSSIBLE',
-					'Unexpected error'
-				);
-
-				for (const document of documents) {
-					document.errors = [yamlError];
-				}
-
-				return documents;
-			},
-		};
+		for (const document of documents) {
+			document.errors = [yamlError];
+		}
 	});
 
 	try {

@@ -628,6 +628,21 @@ test('supports `yamlQuoteValuesMatching`', async () => {
 	).resolves.toBe(outputs.yamlQuoteValues);
 });
 
+test('applies YAML options to Markdown front matter', async () => {
+	const input = '---\nfoo: [bar,baz]\n---\n\n# Heading\n';
+	const options = {
+		parser: 'markdown' as const,
+		plugins: [pluginYAML],
+		yamlCollectionStyle: 'block' as const,
+		yamlQuoteValues: true,
+	};
+
+	const output = await format(input, options);
+
+	expect(output).toBe('---\nfoo:\n  - "bar"\n  - "baz"\n---\n\n# Heading\n');
+	await expect(format(output, options)).resolves.toBe(output);
+});
+
 test('treats a cursor as inactive before a byte order mark and active after it', async () => {
 	const input = '\uFEFFfoo: [bar,baz]\n';
 	const options = {
@@ -1249,39 +1264,39 @@ test('restyles strings with a custom or unresolved built-in tag', async () => {
 
 test.each([
 	{
-		input: '{ a: foo\n\n    bar }\n',
+		input: '{ foo: bar\n\n    baz }\n',
 		options: { yamlBlockStyle: 'folded' },
-		output: '{ a: foo\n\n    bar }\n',
+		output: '{ foo: bar\n\n    baz }\n',
 	},
 	{
-		input: '{ a: "foo\\nbar" }\n',
+		input: '{ foo: "bar\\nbaz" }\n',
 		options: { yamlBlockStyle: 'literal' },
-		output: '{ a: foo\n\n    bar }\n',
+		output: '{ foo: bar\n\n    baz }\n',
 	},
 	{
-		input: 'x:\n  a: { b: foo\n\n      bar }\n',
+		input: 'foo:\n  bar: { baz: qux\n\n      quux }\n',
 		options: { yamlBlockStyle: 'literal' },
-		output: 'x:\n  a: { b: foo\n\n        bar }\n',
+		output: 'foo:\n  bar: { baz: qux\n\n        quux }\n',
 	},
 	{
-		input: '? [\n  foo\n\n  bar,\n]\n: val\n',
+		input: '? [\n  foo\n\n  bar,\n]\n: baz\n',
 		options: { yamlBlockStyle: 'literal' },
-		output: '? [\n    foo\n\n    bar,\n  ]\n: val\n',
+		output: '? [\n    foo\n\n    bar,\n  ]\n: baz\n',
 	},
 	{
-		input: 'a:\n  - { b: foo\n\n      bar }\n  - c: foo\n\n      bar\n',
+		input: 'foo:\n  - { bar: baz\n\n      qux }\n  - quux: baz\n\n      qux\n',
 		options: { yamlBlockStyle: 'literal' },
-		output: 'a:\n  - { b: foo\n\n        bar }\n  - c: |-\n      foo\n      bar\n',
+		output: 'foo:\n  - { bar: baz\n\n        qux }\n  - quux: |-\n      baz\n      qux\n',
 	},
 	{
-		input: '{ a: foo\n\n    bar }\n',
+		input: '{ foo: bar\n\n    baz }\n',
 		options: { yamlBlockStyle: 'literal', yamlQuoteValues: true },
-		output: '{ a: "foo\\nbar" }\n',
+		output: '{ foo: "bar\\nbaz" }\n',
 	},
 	{
-		input: '{ a: foo\n\n    bar }\n',
+		input: '{ foo: bar\n\n    baz }\n',
 		options: { yamlBlockStyle: 'literal', yamlCollectionStyle: 'block' },
-		output: 'a: |-\n  foo\n  bar\n',
+		output: 'foo: |-\n  bar\n  baz\n',
 	},
 ] as const)(
 	'applies `yamlBlockStyle` only outside flow collections in the output',
@@ -2200,7 +2215,7 @@ test('formats output from other plugins’ parser hooks', async () => {
 				locEnd: prettierPluginYAML.parsers.yaml.locEnd,
 				locStart: prettierPluginYAML.parsers.yaml.locStart,
 				preprocess: async () => {
-					await new Promise((resolve) => setTimeout(resolve));
+					await Promise.resolve();
 					return 'foo: ["bar", "baz"]';
 				},
 			} as unknown as Parser,
@@ -2308,11 +2323,11 @@ formatted: [baz,qux]
 });
 
 test.each([
-	'---\n# prettier-ignore\n\nfoo: [a,b]\n',
-	'foo:\n  # prettier-ignore\n\n  bar: [a,b]\nbaz: qux\n',
-	'foo:\n  # prettier-ignore\n\n\n  [a,b]\nbaz: qux\n',
-	'- a\n# prettier-ignore\n\n- [a,b]\n',
-	'[\n  # prettier-ignore\n\n  [a,b],\n  c,\n]\n',
+	'---\n# prettier-ignore\n\nfoo: [bar,baz]\n',
+	'foo:\n  # prettier-ignore\n\n  bar: [baz,qux]\nquux: corge\n',
+	'foo:\n  # prettier-ignore\n\n\n  [bar,baz]\nqux: quux\n',
+	'- foo\n# prettier-ignore\n\n- [foo,bar]\n',
+	'[\n  # prettier-ignore\n\n  [foo,bar],\n  baz,\n]\n',
 ])(
 	'skips YAML options when blank lines follow a `prettier-ignore` comment',
 	async (input) => {
@@ -2332,12 +2347,12 @@ test.each([
 
 test.each([
 	{
-		input: 'foo:\n  # prettier-ignore\n  #\n  bar: [a,b]\n',
-		output: 'foo:\n  # prettier-ignore\n  #\n  bar: ["a", "b"]\n',
+		input: 'foo:\n  # prettier-ignore\n  #\n  bar: [baz,qux]\n',
+		output: 'foo:\n  # prettier-ignore\n  #\n  bar: ["baz", "qux"]\n',
 	},
 	{
-		input: 'foo:\n  # prettier-ignore\n\n  # Comment\n  bar: [a,b]\n',
-		output: 'foo:\n  # prettier-ignore\n\n  # Comment\n  bar: ["a", "b"]\n',
+		input: 'foo:\n  # prettier-ignore\n\n  # Comment\n  bar: [baz,qux]\n',
+		output: 'foo:\n  # prettier-ignore\n\n  # Comment\n  bar: ["baz", "qux"]\n',
 	},
 ])(
 	'applies YAML options when a comment line follows `prettier-ignore`',
