@@ -4,7 +4,7 @@ import { parsers as prettierParsers } from 'prettier/plugins/yaml';
 import {
 	createPriorParserResolver,
 	getParserDelegation,
-	markParserAsOwn,
+	PARSER_MARKER,
 	withPriorParserOptions,
 } from './plugin-hooks/index.ts';
 import preprocessYAML, {
@@ -59,8 +59,9 @@ function createParser(): Parser {
 		return state ? preprocessYAML(input, options, state) : input;
 	}
 
-	const parser: Parser = {
+	const parser = {
 		...prettierParsers.yaml,
+		[PARSER_MARKER]: true,
 		astFormat: 'yaml',
 		parse,
 		preprocess,
@@ -70,7 +71,7 @@ function createParser(): Parser {
 		parser
 	);
 
-	return markParserAsOwn(parser);
+	return parser;
 }
 
 export const parsers = {

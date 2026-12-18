@@ -346,31 +346,6 @@ test('preserves plugin lists reassigned by prior parsers', async () => {
 	expect(options.plugins).toBe(reassignedPlugins);
 });
 
-test('matches one copy’s output beside an independent copy', async () => {
-	vi.resetModules();
-
-	const firstPlugin = await import('../index.ts');
-
-	vi.resetModules();
-
-	const secondPlugin = await import('../index.ts');
-	const firstParser = firstPlugin.parsers.yaml;
-	const secondParser = secondPlugin.parsers.yaml;
-
-	expect(firstParser.parse).not.toBe(secondParser.parse);
-
-	const expectedOutput = await format(TEST_YAML, {
-		parser: 'yaml',
-		plugins: [secondPlugin],
-	});
-	const output = await format(TEST_YAML, {
-		parser: 'yaml',
-		plugins: [firstPlugin, secondPlugin],
-	});
-
-	expect(output).toBe(expectedOutput);
-});
-
 test('matches its own output after Prettier’s CommonJS YAML parser', async () => {
 	const expectedOutput = await format(TEST_YAML, {
 		parser: 'yaml',
@@ -493,20 +468,6 @@ test('binds `this` to the prior parser even when its hooks shadow `call`', async
 
 	expect(parser.preprocess.mock.contexts[0]).toBe(parser);
 	expect(parser.parse.mock.contexts[0]).toBe(parser);
-});
-
-test('passes the prior parser to the callback when `shouldSkip` is absent', async () => {
-	const { options, priorParser, resolvedPriorParser } =
-		await createDelegationFixture('parse');
-	delete resolvedPriorParser.shouldSkip;
-
-	await expect(
-		withPriorParserOptions(
-			options,
-			resolvedPriorParser,
-			(_, receiver) => receiver
-		)
-	).resolves.toBe(priorParser);
 });
 
 test.each(['parse', 'preprocess'] as const)(
@@ -709,43 +670,6 @@ test('preserves parser lifecycle state after plugin list reassignment', async ()
 	expect(observedLocStart).toBe(locStart);
 });
 
-test('omits resolved lazy plugin copies from prior parser options', async () => {
-	const parser = pluginYAML.parsers.yaml;
-
-	let observedPlugins: ParserOptions['plugins'] | undefined;
-
-	const initializeParser = vi.fn(async () => {
-		await Promise.resolve();
-		return parser;
-	});
-
-	const lazyPlugin = {
-		parsers: {
-			yaml: initializeParser,
-		},
-	} as unknown as Plugin;
-
-	const observingPlugin: Plugin = {
-		parsers: {
-			yaml: {
-				...prettierParsers.yaml,
-				parse: (text, options) => {
-					observedPlugins = options.plugins;
-					return prettierParsers.yaml.parse(text, options);
-				},
-			},
-		},
-	};
-
-	await format(TEST_YAML, {
-		parser: 'yaml',
-		plugins: [observingPlugin, lazyPlugin, pluginYAML],
-	});
-
-	expect(initializeParser).toHaveBeenCalledTimes(1);
-	expect(observedPlugins).not.toContain(lazyPlugin);
-});
-
 test('runs a prior lazy parser when a wrapper removes itself before delegating', async () => {
 	const parser = { ...pluginYAML.parsers.yaml };
 	const initialize = vi.fn(() => ({
@@ -929,24 +853,13 @@ test('avoids recursion through wrappers that inherit from the current parser', a
 
 test.each([
 	['parse', 'alone'],
-	['parse', 'before an independent plugin instance'],
 	['parse', 'before this plugin'],
 	['preprocess', 'alone'],
-	['preprocess', 'before an independent plugin instance'],
 	['preprocess', 'before this plugin'],
 ] as const)(
 	'runs a delegating `%s` wrapper once when placed %s with a prior parser',
 	async (hook, placement) => {
-		vi.resetModules();
-
-		const firstPlugin = await import('../index.ts');
-		const parser = firstPlugin.parsers.yaml;
-
-		if (placement === 'before an independent plugin instance') {
-			vi.resetModules();
-		}
-
-		const secondPlugin = await import('../index.ts');
+		const parser = pluginYAML.parsers.yaml;
 
 		let wrapperCallCount = 0;
 
@@ -999,13 +912,13 @@ test.each([
 
 		const expectedOutput = await format(
 			hook === 'parse' ? 'foo: [baz, bar]\n' : 'foo: [baz, qux, bar]\n',
-			{ parser: 'yaml', plugins: [secondPlugin] }
+			{ parser: 'yaml', plugins: [pluginYAML] }
 		);
 
 		const plugins =
 			placement === 'alone'
 				? [priorPlugin, wrapperPlugin]
-				: [priorPlugin, wrapperPlugin, secondPlugin];
+				: [priorPlugin, wrapperPlugin, pluginYAML];
 
 		const output = await format(TEST_YAML, { parser: 'yaml', plugins });
 

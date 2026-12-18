@@ -84,7 +84,9 @@ The plugin supports two parser arrangements.
 
 An earlier YAML parser can participate in either arrangement only if it’s registered under the selected parser’s name. The plugin looks up `parse` and `preprocess` separately. For each hook, it works backward through earlier entries in `plugins`, skipping parsers without that registration and those that reuse this plugin’s implementation of the hook. It stops at the nearest remaining parser and calls only that parser’s hook, if present. If that parser has no `preprocess` hook, no earlier preprocessor runs.
 
-All YAML parsers must use Prettier’s `yaml` AST format. List each parser once and at most one wrapper built on this parser. Hooks that change `options.plugins` must assign a replacement array.
+All YAML parsers must use Prettier’s `yaml` AST format. The plugin list must not repeat a parser or include more than one wrapper built on this plugin’s parser. Hooks that change `options.plugins` must assign a replacement array.
+
+Listing this plugin more than once in a formatting call is unsupported. This limit covers repeated entries for the same object and separately loaded copies of any version.
 
 For each options object, the plugin initializes a lazy parser at most once per `plugins` entry and shares the result across both hooks. Prettier doesn’t tell the plugin which entry it selected, so the plugin may initialize a lazy wrapper that Prettier already initialized. Skipping the last matching entry would lose an earlier parser’s edits when the wrapper removes itself before delegating.
 
