@@ -118,6 +118,7 @@ export default function preprocessYAML(
 
 			if (
 				(ctx.implicitKey === true && typeof item.value !== 'string') ||
+				(!/^["'>|]/.test(scalar) && /\/[*/]|<!--/.test(scalar)) ||
 				(!scalar.startsWith('"') && scalar.includes('\\')) ||
 				(NUMBER_PREFIX.test(scalar) &&
 					!STABLE_JSON_DECIMAL.test(scalar))

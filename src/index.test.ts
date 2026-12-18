@@ -741,6 +741,36 @@ test.each([
 	},
 	{
 		filepath: '.prettierrc',
+		input: '{foo: "true/**/"}\n',
+		options: { yamlQuoteValues: true },
+		output: '{ "foo": "true/**/" }\n',
+	},
+	{
+		filepath: '.prettierrc',
+		input: '{foo: "true/**/"}\n',
+		options: {},
+		output: '{ foo: true/**/ }\n',
+	},
+	{
+		filepath: '.prettierrc',
+		input: '{foo: "/* foo */ 1e0"}\n',
+		options: {},
+		output: '{ foo: /* foo */ 1e0 }\n',
+	},
+	{
+		filepath: '.prettierrc',
+		input: '{foo: "// bar\\n1"}\n',
+		options: {},
+		output: '{ foo: // bar\n\n    1 }\n',
+	},
+	{
+		filepath: '.prettierrc',
+		input: '{foo: "<!--bar\\n1"}\n',
+		options: {},
+		output: '{ foo: <!--bar\n\n    1 }\n',
+	},
+	{
+		filepath: '.prettierrc',
 		input: '{foo: "+ /**/ 1"}\n',
 		options: {},
 		output: '{ foo: + /**/ 1 }\n',

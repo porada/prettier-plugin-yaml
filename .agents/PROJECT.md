@@ -7,6 +7,7 @@ The plugin applies its options when Prettier uses the YAML parser for front matt
 With `embeddedLanguageFormatting: 'auto'`, Prettier’s YAML printer tries to format `.lintstagedrc`, `.prettierrc`, and `.stylelintrc` as JSON. This can turn the plain string `0X1F` into a number or rewrite `1e0` as `1`. When the plugin applies its YAML options, it keeps the file in YAML if the output meets any of these conditions.
 
 - A scalar contains a backslash outside double quotes. The JSON printer can introduce double quotes that turn a literal backslash into an escape.
+- A scalar in plain style contains `/*`, `//`, or `<!--`. The JSON printer can treat part of the string as a comment and reformat the rest.
 - A scalar starts with a sign, a digit, or a period followed by a digit, but doesn’t match [`STABLE_JSON_DECIMAL`](../src/preprocess-yaml/index.ts). For example, `0.5` matches, but `1.0` and `00` don’t.
 - An implicit mapping key is a non-string scalar, such as `true` in `{true: foo}`.
 - The file starts with a dash followed by a space. The JSON parser can read the sequence `- 1` as the number `-1`.
