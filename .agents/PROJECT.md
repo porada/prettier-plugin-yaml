@@ -86,7 +86,7 @@ An earlier YAML parser can participate in either arrangement only if it’s regi
 
 All YAML parsers must use Prettier’s `yaml` AST format. The plugin list must not repeat a parser or include more than one wrapper built on this plugin’s parser. Hooks that change `options.plugins` must assign a replacement array.
 
-Listing this plugin more than once in a formatting call is unsupported. This limit covers repeated entries for the same object and separately loaded copies of any version.
+The plugin supports only one registration per formatting call. This limit covers repeated entries for the same object and separately loaded copies of any version.
 
 For each options object, the plugin initializes a lazy parser at most once per `plugins` entry and shares the result across both hooks. Prettier doesn’t tell the plugin which entry it selected, so the plugin may initialize a lazy wrapper that Prettier already initialized. Skipping the last matching entry would lose an earlier parser’s edits when the wrapper removes itself before delegating.
 
