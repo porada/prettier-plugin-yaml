@@ -37,6 +37,7 @@ const QUOTED_ONLY_CHARACTERS = /[\uFEFF\uFFFE\uFFFF]/;
 const READ_BACK_OPTIONS = { schema: 'failsafe', uniqueKeys: false } as const;
 
 const STABLE_JSON_DECIMAL = /^-?(?:0|[1-9]\d*)(?:\.\d*[1-9])?$/;
+
 const YAML_PRAGMA_PREFIX = prettierPrinters.yaml.insertPragma!('');
 
 type TagStringifier = NonNullable<ScalarTag['stringify']>;
@@ -478,8 +479,8 @@ function keepReadableStyle(
 }
 
 /**
- * Checks whether the scalar still parses as the original string in context. The
- * sample accounts for indentation, flow style, and implicit keys.
+ * Checks whether the scalar still parses as the original string, accounting for
+ * indentation, flow style, and implicit keys.
  */
 function readsBack(
 	text: string,
