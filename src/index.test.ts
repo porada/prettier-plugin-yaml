@@ -4,7 +4,7 @@ import { format, formatWithCursor } from 'prettier';
 import { builders } from 'prettier/doc';
 import * as prettierPluginYAML from 'prettier/plugins/yaml';
 import { format as standaloneFormat } from 'prettier/standalone';
-import { expect, expectTypeOf, test } from 'vite-plus/test';
+import { expect, expectTypeOf, onTestFinished, test, vi } from 'vite-plus/test';
 import { parseAllDocuments, YAMLParseError } from 'yaml';
 import * as pluginYAML from './index.ts';
 
@@ -99,6 +99,14 @@ function parseYAML(text: string): unknown[] {
 	expect(errors).toStrictEqual([]);
 
 	return documents.map((document) => document.toJS({ mapAsMap: true }));
+}
+
+function spyOnWarnings() {
+	const warn = vi.spyOn(console, 'warn').mockReturnValue(undefined);
+	onTestFinished(() => {
+		warn.mockRestore();
+	});
+	return warn;
 }
 
 test('formats YAML', async () => {
@@ -529,6 +537,153 @@ test('supports `yamlQuoteKeysMatching`', async () => {
 	await expect(
 		format(outputs.yamlQuoteKeys, options.yamlQuoteKeys)
 	).resolves.toBe(outputs.yamlQuoteKeys);
+});
+
+test.each(['!!omap', '!!pairs'])(
+	'quotes keys at the implicit key length limit in a `%s` flow sequence',
+	async (tag) => {
+		const warn = spyOnWarnings();
+		const key = 'a'.repeat(1022);
+		const input = `${tag} [ ${key}: foo ]\n`;
+		const options = {
+			parser: 'yaml',
+			plugins: [pluginYAML],
+			yamlQuoteKeys: true,
+		};
+
+		const output = await format(input, options);
+
+		expect(output).toBe(`${tag} [\n  "${key}": foo,\n]\n`);
+		await expect(format(output, options)).resolves.toBe(output);
+		expect(warn).not.toHaveBeenCalled();
+	}
+);
+
+test.each([
+	{
+		entry: `${'a'.repeat(1023)}: foo`,
+		variant: 'quoted keys',
+		options: { yamlQuoteKeys: true },
+	},
+	{
+		entry: `${'a'.repeat(1023)}: foo`,
+		variant: 'matching keys',
+		options: { yamlQuoteKeysMatching: '^a' },
+	},
+	{
+		entry: 'a'.repeat(1025),
+		variant: 'bare keys',
+		options: { yamlQuoteValuesMatching: '^null$' },
+	},
+	{
+		entry: `'${'"'.repeat(600)}'`,
+		variant: 'escaped keys',
+		options: { yamlQuoteValuesMatching: '^null$' },
+	},
+])(
+	'leaves a flow sequence to Prettier when $variant exceed the implicit key limit',
+	async ({ entry, options: settings }) => {
+		const warn = spyOnWarnings();
+
+		for (const tag of ['!!omap', '!!pairs']) {
+			const input = `${tag} [ ${entry}, bar ]\n`;
+			const options = {
+				parser: 'yaml',
+				plugins: [pluginYAML],
+				...settings,
+			};
+			const plain = await format(input, { parser: 'yaml' });
+			warn.mockClear();
+
+			const output = await format(input, options);
+
+			expect(output).toBe(plain);
+			expect(warn).toHaveBeenCalledExactlyOnceWith(
+				'[prettier-plugin-yaml] Skipped YAML formatting options because an implicit key would exceed the 1,024-character limit'
+			);
+			await expect(format(output, options)).resolves.toBe(output);
+		}
+	}
+);
+
+test('warns once when several keys would exceed the limit in flow style', async () => {
+	const warn = spyOnWarnings();
+	const input = `!!pairs\n- ${'a'.repeat(1023)}: foo\n- ${'b'.repeat(1023)}: bar\n`;
+	const options = {
+		filepath: 'foo.yaml',
+		parser: 'yaml',
+		plugins: [pluginYAML],
+		yamlCollectionStyle: 'flow' as const,
+		yamlQuoteKeys: true,
+	};
+	const plain = await format(input, { parser: 'yaml' });
+
+	const output = await format(input, options);
+
+	expect(output).toBe(plain);
+	expect(warn).toHaveBeenCalledExactlyOnceWith(
+		'[prettier-plugin-yaml] Skipped YAML formatting options in `foo.yaml` because an implicit key would exceed the 1,024-character limit'
+	);
+	await expect(format(output, options)).resolves.toBe(output);
+});
+
+test('fills in omitted values with `"null"` after unquoting a long key', async () => {
+	const key = 'a'.repeat(1023);
+	const input = `!!pairs ["${key}", bar]\n`;
+	const options = {
+		parser: 'yaml',
+		plugins: [pluginYAML],
+		yamlQuoteValuesMatching: '^null$',
+	};
+
+	const output = await format(input, options);
+
+	expect(output).toBe(`!!pairs [\n  ${key}: "null",\n  bar: "null",\n]\n`);
+	await expect(format(output, options)).resolves.toBe(output);
+});
+
+test('uses `"null"` for the omitted value of an empty mapping entry', async () => {
+	const options = {
+		parser: 'yaml',
+		plugins: [pluginYAML],
+		yamlQuoteValuesMatching: '^null$',
+	};
+
+	const output = await format('!!pairs [{}, bar]\n', options);
+
+	expect(output).toBe('!!pairs [null: "null", bar: "null"]\n');
+	await expect(format(output, options)).resolves.toBe(output);
+});
+
+test('quotes long bare keys when the pair needs no colon', async () => {
+	const key = 'a'.repeat(1025);
+	const input = `!!pairs [ ${key} ]\n`;
+	const options = {
+		parser: 'yaml',
+		plugins: [pluginYAML],
+		yamlQuoteKeys: true,
+	};
+
+	const output = await format(input, options);
+
+	expect(output).toBe(`!!pairs [\n  ? "${key}",\n]\n`);
+	await expect(format(output, options)).resolves.toBe(output);
+});
+
+test('preserves a YAML 1.1 timestamp key when quoting its omitted value', async () => {
+	const input = '%YAML 1.1\n---\n!!pairs [ !!timestamp 2000-01-01 ]\n';
+	const options = {
+		parser: 'yaml',
+		plugins: [pluginYAML],
+		yamlQuoteValuesMatching: '^null$',
+	};
+
+	const output = await format(input, options);
+
+	expect(output).toBe(
+		'%YAML 1.1\n---\n!!pairs [!!timestamp 2000-01-01: "null"]\n'
+	);
+	await expect(format(output, options)).resolves.toBe(output);
 });
 
 test('supports `yamlQuoteValues`', async () => {

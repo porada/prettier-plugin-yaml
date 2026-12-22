@@ -67,6 +67,10 @@ The input duplicate-key check matches a node to itself. Otherwise it compares on
 
 Quoting options leave alias nodes intact. Even with `yamlQuoteKeys` enabled, an alias key stays an alias.
 
+In flow-style `!!pairs` and `!!omap` sequences, the colon after an implicit key must be within 1,024 characters of the key’s start. The plugin can push the colon past that limit by quoting a key or adding a missing value. The YAML writer can also turn an explicit or braced entry into an overlong implicit pair. If the serialized YAML exceeds the limit, the plugin passes the entire original input to Prettier. Prettier can then drop an empty value’s colon or a tag or anchor inside braces. The next pass can apply the plugin’s options if the edited keys now fit.
+
+The plugin warns once per affected YAML stream and includes the file path when available. Prettier processes each fenced YAML block as a separate stream.
+
 A collision occurs when two distinct keys become the same string, either directly through `yamlQuoteKeys` or `yamlQuoteKeysMatching`, or through an alias to an anchored scalar converted by either key option or `yamlQuoteValuesMatching`. Every alias takes the anchor’s new type, even without a collision.
 
 For colliding siblings written directly, an ordinary mapping or `!!set` prints both keys on the first pass and fails duplicate-key validation on the second. In `!!omap`, Prettier rejects them on the first pass. If either sibling is an alias, formatting stays stable, but `yaml` keeps only one mapping entry or `!!set` member and rejects duplicate `!!omap` keys on conversion to JavaScript. `!!pairs` retains both entries across formatting passes and conversion in either case.

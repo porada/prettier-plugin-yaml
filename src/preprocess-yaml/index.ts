@@ -7,13 +7,14 @@ import { printers as prettierPrinters } from 'prettier/plugins/yaml';
 import {
 	isCollection,
 	isMap,
+	isSeq,
 	parseAllDocuments,
 	parseDocument,
 	Scalar,
 	visit,
 } from 'yaml';
 import { stringTag } from 'yaml/util';
-import compareYAMLKeys from '../compare-yaml-keys/index.ts';
+import createYAMLKeyComparator from '../compare-yaml-keys/index.ts';
 
 // Prettier’s YAML printer tries to format these files as JSON.
 const JSON_CONFIG_PATH = /(?:[/\\]|^)\.(?:lintstaged|prettier|stylelint)rc$/;
@@ -23,6 +24,10 @@ const JSON_CONFIG_PATH = /(?:[/\\]|^)\.(?:lintstaged|prettier|stylelint)rc$/;
 // quotes or block style. Exclude line feeds themselves so blank lines alone
 // don’t force double quotes.
 const LINE_EDGE_WHITESPACE = /[^\S\t\n ]\n|\n[^\S\t\n ]/;
+
+// In a flow sequence, the colon must fall within 1,024 characters of the start
+// of an implicit key.
+const MAX_FLOW_KEY_LENGTH = 1024;
 
 // Prettier’s JSON parser accepts comments between a sign and the digits.
 const NUMBER_PREFIX = /^(?:[+-]|\.?\d)/;
@@ -151,7 +156,7 @@ export default function preprocessYAML(
 				};
 			}),
 		// Compare numeric keys by source text to avoid rounding errors.
-		uniqueKeys: compareYAMLKeys,
+		uniqueKeys: createYAMLKeyComparator(),
 	});
 
 	if (documents.some(hasPrettierIgnore)) {
@@ -187,11 +192,22 @@ export default function preprocessYAML(
 		}
 	}
 
+	let hasFlowPairs = false;
+
 	const scalarVisitor: Parameters<typeof visit>[1] = {
 		// An omitted value has no scalar node. If the pattern matches `null`,
 		// add a node to quote the value. Skip members of `!!set` mappings.
 		Pair(_key, pair, path) {
 			const collection = path.at(-1);
+
+			// In `!!pairs` and `!!omap`, pairs sit directly in a sequence.
+			if (
+				isSeq(collection) &&
+				(yamlCollectionStyle === 'flow' ||
+					(yamlCollectionStyle !== 'block' && collection.flow))
+			) {
+				hasFlowPairs = true;
+			}
 
 			if (
 				pair.value !== null ||
@@ -203,6 +219,7 @@ export default function preprocessYAML(
 			}
 
 			const key = pair.key as Node;
+
 			const value = new Scalar(null);
 
 			// Keep a comment after the key on the value’s line, where `yaml`
@@ -348,6 +365,24 @@ export default function preprocessYAML(
 			})
 		)
 		.join('');
+
+	// The writer can turn an explicit or braced entry into an implicit pair.
+	// Escapes, tags, and anchors count toward the key length limit.
+	if (
+		hasFlowPairs &&
+		output.length > MAX_FLOW_KEY_LENGTH &&
+		parseAllDocuments(output, { uniqueKeys: false }).some(({ errors }) =>
+			errors.some(({ code }) => code === 'KEY_OVER_1024_CHARS')
+		)
+	) {
+		const location = options.filepath ? ` in \`${options.filepath}\`` : '';
+
+		/* oxlint-disable-next-line eslint/no-console */
+		console.warn(
+			`[prettier-plugin-yaml] Skipped YAML formatting options${location} because an implicit key would exceed the 1,024-character limit`
+		);
+		return text;
+	}
 
 	// The JSON parser can also read a block sequence like `- 1` as `-1`.
 	if (canEmbedJSON && (requiresYAML || output.startsWith('- '))) {

@@ -1,36 +1,53 @@
-import type { Node } from 'yaml';
+import type { Node, Scalar } from 'yaml';
 import { isScalar } from 'yaml';
 
 /**
- * Compares mapping keys using exact numeric sources when available.
+ * Creates a comparator for detecting duplicate keys. It caches exact numeric
+ * values for one parse because each new key is compared with all earlier keys
+ * in the mapping.
  */
-export default function compareYAMLKeys(
-	left: Node | null,
-	right: Node | null
-): boolean {
-	if (left === right) {
-		return true;
+export default function createYAMLKeyComparator() {
+	const numbers = new Map<Node, string>();
+
+	function normalized(node: Scalar, source: string): string {
+		let value = numbers.get(node);
+
+		if (value === undefined) {
+			value = normalizeNumericSource(source, node.format);
+			numbers.set(node, value);
+		}
+
+		return value;
 	}
 
-	if (!isScalar(left) || !isScalar(right)) {
-		return false;
-	}
+	return function compareYAMLKeys(
+		left: Node | null,
+		right: Node | null
+	): boolean {
+		if (left === right) {
+			return true;
+		}
 
-	if (
-		typeof left.value === 'number' &&
-		typeof right.value === 'number' &&
-		!Number.isNaN(left.value) &&
-		!Number.isNaN(right.value) &&
-		left.source !== undefined &&
-		right.source !== undefined
-	) {
-		return (
-			normalizeNumericSource(left.source, left.format) ===
-			normalizeNumericSource(right.source, right.format)
-		);
-	}
+		if (!isScalar(left) || !isScalar(right)) {
+			return false;
+		}
 
-	return left.value === right.value;
+		if (
+			typeof left.value === 'number' &&
+			typeof right.value === 'number' &&
+			!Number.isNaN(left.value) &&
+			!Number.isNaN(right.value) &&
+			left.source !== undefined &&
+			right.source !== undefined
+		) {
+			return (
+				normalized(left, left.source) ===
+				normalized(right, right.source)
+			);
+		}
+
+		return left.value === right.value;
+	};
 }
 
 /**

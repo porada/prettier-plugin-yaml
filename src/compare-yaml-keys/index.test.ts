@@ -1,6 +1,8 @@
 import { expect, test } from 'vite-plus/test';
 import { parseDocument, Scalar, YAMLMap, YAMLSeq } from 'yaml';
-import compareYAMLKeys from './index.ts';
+import createYAMLKeyComparator from './index.ts';
+
+const compareYAMLKeys = createYAMLKeyComparator();
 
 test('matches identical nodes', () => {
 	const nanScalar = new Scalar(Number.NaN);
