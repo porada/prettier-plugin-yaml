@@ -79,30 +79,13 @@ When the keys meet through a merge, consumers that apply it, including `yaml` in
 
 ### Parser Composition
 
-The [README’s advice to list this plugin last](../README.md#usage) and the conditions in this section apply only to plugins that register a parser under the selected name. A plugin that supplies only `printers.yaml` can appear before or after this plugin. The selected printer’s `insertPragma` hook can still affect [preprocessing](#cursor-and-range-formatting) and [error locations](#error-locations).
+Prettier must select this plugin’s parser. [List it last](../README.md#usage) among plugins that register the selected parser name. A plugin that supplies only `printers.yaml` can appear in either position. Its `insertPragma` hook can affect [preprocessing](#cursor-and-range-formatting) and [error locations](#error-locations) if Prettier selects that printer.
 
-The plugin supports two parser arrangements.
+The plugin supports only one registration per formatting call. This limit covers repeated entries for the same object and separately loaded copies of any version. Register each earlier parser only once. All YAML parsers must use Prettier’s `yaml` AST format. Earlier parsers must leave `options.plugins`, `options.parser`, and `options.astFormat` unchanged. They must not copy, inherit from, wrap, re-register, or call this plugin’s parser.
 
-- Prettier selects this plugin’s parser when this plugin is listed last among those that register the selected name. A wrapper built on that parser and listed before this plugin counts as an earlier parser.
-- Prettier selects a wrapper built on this parser. The wrapper spreads the parser or inherits from it by prototype and reuses or delegates to its hooks. Listing the selected wrapper after this plugin is the exception to the README’s ordering advice. The wrapper can also supply the parser without this plugin in the list. List all earlier YAML parsers before the wrapper.
+The plugin delegates `preprocess` and `parse` to the nearest earlier parser registered under the selected name. Both hooks share that parser, even when it’s loaded lazily. If it omits `preprocess`, no earlier preprocessor runs. The plugin applies YAML options and checks for duplicate keys after prior preprocessing. It uses the earlier parser’s location functions during delegation and after a successful parse. Changes to those functions carry over between hooks. If the earlier preprocessor changes the text, the plugin [omits `loc` from diagnostics](#error-locations).
 
-An earlier YAML parser can participate in either arrangement only if it’s registered under the selected parser’s name. The plugin looks up `parse` and `preprocess` separately. For each hook, it works backward through earlier entries in `plugins`, skipping parsers without that registration and those that reuse this plugin’s implementation of the hook. It stops at the nearest remaining parser and calls only that parser’s hook, if present. If that parser has no `preprocess` hook, no earlier preprocessor runs.
-
-All YAML parsers must use Prettier’s `yaml` AST format. The plugin list must not repeat a parser or include more than one wrapper built on this plugin’s parser. Hooks that change `options.plugins` must assign a replacement array.
-
-The plugin supports only one registration per formatting call. This limit covers repeated entries for the same object and separately loaded copies of any version.
-
-For each options object, the plugin initializes a lazy parser at most once per `plugins` entry and shares the result across both hooks. Prettier doesn’t tell the plugin which entry it selected, so the plugin may initialize a lazy wrapper that Prettier already initialized. Skipping the last matching entry would lose an earlier parser’s edits when the wrapper removes itself before delegating.
-
-Parsers that call this plugin’s hooks must reach earlier parsers through the corresponding hook. An earlier parser that isn’t built on this parser may call other such parsers directly. These calls must stay outside this plugin’s hooks and must not reach a wrapper built on this parser. A wrapper reached this way can re-enter the plugin’s hook and run twice.
-
-An arrangement is unsupported if it isn’t one of the two listed above or if it violates any condition in this section. Hooks may repeat, in-place list changes may be lost, and formatting may fail.
-
-The plugin’s `preprocess` calls the prior preprocessor, if present, then applies YAML options and checks the input for duplicate keys. Its `parse` delegates to the prior parser or uses Prettier’s YAML parser. A selected wrapper that replaces either hook without calling it bypasses that hook’s behavior. The plugin inherits `locStart` and `locEnd` from Prettier. Delegated hooks use the prior parser’s location functions by default. A selected wrapper’s overrides can apply from the first call, and replacements assigned by hooks carry forward.
-
-With this plugin’s inherited `hasPragma` or `hasIgnorePragma`, Prettier passes only text to the built-in YAML predicate. For pragmas recognized only by a prior parser, `requirePragma` skips the file and `checkIgnorePragma` permits formatting. A selected wrapper can override either predicate to recognize its own pragma.
-
-A wrapper that edits text before calling this plugin’s `preprocess` directly gives it only the edited text, so ordinary parse errors carry `loc` in that text. If the new length makes the original range end look partial, the plugin skips its options and input duplicate-key checks. When an earlier hook called by the plugin edits the input, the plugin [omits `loc`](#error-locations).
+Prettier checks pragmas with the built-in YAML predicates. A pragma recognized only by an earlier parser has no effect, so `requirePragma` skips the file and `checkIgnorePragma` permits formatting.
 
 ### Scalar Styles
 

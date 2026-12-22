@@ -4,13 +4,11 @@ import type {
 	ParserOptions,
 	Plugin,
 } from 'prettier';
-import type { ParseWithCompatibility, PluginOptions } from './types/index.d.ts';
+import type { PluginOptions } from './types/index.d.ts';
 import { parsers as prettierParsers } from 'prettier/plugins/yaml';
 import {
+	callPriorParser,
 	createPriorParserResolver,
-	getParserDelegation,
-	PARSER_MARKER,
-	withPriorParserOptions,
 } from './plugin-hooks/index.ts';
 import preprocessYAML, {
 	createPreprocessState,
@@ -25,19 +23,14 @@ function createParser(): Parser {
 		text: string,
 		options: ParserOptions
 	): Promise<unknown> {
-		const prior = await resolvePriorParser(options, 'parse');
+		const prior = await resolvePriorParser(options);
 
-		// `parse` can take options as its second or third argument.
-		return withPriorParserOptions(
+		return callPriorParser(
+			'parse',
+			text,
 			options,
 			prior,
-			(settings, parser, hook) =>
-				Reflect.apply(hook as ParseWithCompatibility, parser, [
-					text,
-					settings,
-					settings,
-				]),
-			(): unknown => prettierParsers.yaml.parse(text, options)
+			prettierParsers.yaml
 		);
 	}
 
@@ -45,36 +38,29 @@ function createParser(): Parser {
 		text: string,
 		options: ParserOptions
 	): Promise<string> {
-		const state = getParserDelegation(options, 'preprocess')
-			? undefined
-			: createPreprocessState(text, options);
-		const prior = await resolvePriorParser(options, 'preprocess');
-		const input =
-			(await withPriorParserOptions(
-				options,
-				prior,
-				(settings, parser, hook): Promise<string> | string =>
-					Reflect.apply(
-						hook as NonNullable<Parser['preprocess']>,
-						parser,
-						[text, settings]
-					)
-			)) ?? text;
+		const state = createPreprocessState(text, options);
+		const prior = await resolvePriorParser(options);
+		const input = await callPriorParser(
+			'preprocess',
+			text,
+			options,
+			prior,
+			prettierParsers.yaml
+		);
 
-		return state ? preprocessYAML(input, options, state) : input;
+		return preprocessYAML((input ?? text) as string, options, state);
 	}
 
+	// Distinct defaults let the resolver tell when an earlier parser explicitly
+	// chose the native location functions.
 	const parser = {
 		...prettierParsers.yaml,
-		[PARSER_MARKER]: true,
-		astFormat: 'yaml',
+		locEnd: prettierParsers.yaml.locEnd.bind(prettierParsers.yaml),
+		locStart: prettierParsers.yaml.locStart.bind(prettierParsers.yaml),
 		parse,
 		preprocess,
 	};
-	const resolvePriorParser = createPriorParserResolver(
-		prettierParsers.yaml.astFormat,
-		parser
-	);
+	const resolvePriorParser = createPriorParserResolver(parser);
 
 	return parser;
 }
