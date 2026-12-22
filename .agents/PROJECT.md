@@ -7,7 +7,8 @@ The plugin applies its options when Prettier uses the YAML parser for front matt
 With `embeddedLanguageFormatting: 'auto'`, Prettier’s YAML printer tries to format `.lintstagedrc`, `.prettierrc`, and `.stylelintrc` as JSON. This can turn the plain string `0X1F` into a number or rewrite `1e0` as `1`. When the plugin applies its YAML options, it keeps the file in YAML if the output meets any of these conditions.
 
 - A scalar contains a backslash outside double quotes. The JSON printer can introduce double quotes that turn a literal backslash into an escape.
-- A scalar in plain style contains `/*`, `//`, or `<!--`. The JSON printer can treat part of the string as a comment and reformat the rest.
+- A scalar in plain style begins or ends with whitespace that JavaScript trims. The JSON parser can discard that whitespace and read a string as a number or an empty array slot.
+- A scalar in plain style contains `/*`, `//`, `<!--`, or `-->`. The JSON printer can treat part of the string as a comment and reformat the rest.
 - A scalar starts with a sign, a digit, or a period followed by a digit, but doesn’t match [`STABLE_JSON_DECIMAL`](../src/preprocess-yaml/index.ts). For example, `0.5` matches, but `1.0` and `00` don’t.
 - An implicit mapping key is a non-string scalar, such as `true` in `{true: foo}`.
 - The file starts with a dash followed by a space. The JSON parser can read the sequence `- 1` as the number `-1`.
@@ -16,23 +17,22 @@ In these cases, the plugin substitutes the YAML printer’s output only when the
 
 ## Accepted Limitations
 
-The plugin sets `lineWidth: 0` to keep `yaml` from wrapping strings. Examples of [faults attributable to the libraries](../AGENTS.md#review-formatting-behavior) include `yaml` rewriting unresolved `!!bool` or `!!null` strings or moving a comment on a later pass, and plain Prettier adding line breaks to a block scalar in valid, data-preserving plugin output. For `? { a: "foo\nbar" }` followed by `: val`, another Prettier fault occurs when the multi-line string is in plain style and the flow mapping remains an explicit key in a block mapping. The plugin’s default quote removal can produce this valid, data-preserving intermediate YAML, for example with no YAML options or with `yamlBlockStyle` set. Plain Prettier then prints the flow mapping as an invalid multi-line implicit key that fails to parse on the next pass.
+Use the [library comparisons](../AGENTS.md#review-formatting-behavior) to identify which step caused a change. The plugin sets `lineWidth: 0` to keep `yaml` from wrapping strings.
 
-If a pass produces output that parses to different data and `yaml` alone reproduces that change, the next pass applies the enabled options to the new data. For example, `yaml` writes `!!str {}` as the string `undefined`, which `yamlQuoteValues` quotes on the next pass.
+- During **serialization**, `yaml` can rewrite unresolved `!!bool` or `!!null` strings or move a comment on a later pass. If `yaml` alone reproduces a data change, the next pass applies the options to that new data. For example, `yaml` writes `!!str {}` as the string `undefined`, which `yamlQuoteValues` then quotes.
+- During **printing**, plain Prettier can add line breaks to block scalars or trim trailing spaces or tabs from them. It can also turn a valid explicit key into an invalid multi-line implicit key. This can happen after quote removal leaves a plain multi-line string inside a flow mapping used as an explicit key in a block mapping. For example, after default quote removal in `? { a: "foo\nbar" }` followed by `: val`, Prettier drops the explicit key marker. The next pass rejects the multi-line implicit key. The exclusion requires valid, data-preserving intermediate YAML consistent with the enabled options.
 
 ### Collections
 
 In a `!!set`, `yamlQuoteValuesMatching` skips the required null value of each member, whether written or omitted. With `yamlCollectionStyle: 'block'`, empty mappings and sequences keep their `{}` and `[]` delimiters.
 
-Prettier can drop the colon from a flow mapping entry with no written value, leaving the key alone. If every entry then omits its value, `yaml` no longer treats the keys as implicit on the next pass. It can write a previously quoted multi-line string key in plain style without changing the data. The third pass is stable.
+Prettier can drop the colon from a block or flow mapping entry with no written value, leaving the key alone. If every entry then omits its value, `yaml` no longer treats the keys as implicit on the next pass. It can write a previously quoted multi-line string key in plain style without changing the data. The third pass is stable.
 
 ### Cursor and Range Formatting
 
-All conditions below use the text and offsets Prettier supplies after removing any leading byte order mark and converting line endings to LF. A cursor before the mark reaches the plugin as inactive (`cursorOffset: -1`).
+An active cursor or a partial range leaves formatting to Prettier. The plugin skips its YAML options and input duplicate-key checks.
 
-An active cursor offset or a detected partial range leaves the input to Prettier. The plugin skips its YAML options and input duplicate-key checks.
-
-The plugin compares `rangeEnd` with the input length on each pass. If a partial range starts at zero and the formatted text is no longer than `rangeEnd`, the same range covers the whole result and the next pass can apply YAML options. Converting CRLF to LF can cause this change.
+Prettier removes a leading byte order mark and normalizes line endings to LF before the plugin sees the text and offsets. A cursor before the mark becomes inactive (`cursorOffset: -1`). The plugin compares `rangeEnd` with the input length on each pass. If line ending normalization or an earlier `preprocess` hook shortens the text enough, a range starting at zero can cover the whole result on the next pass, enabling YAML options and duplicate-key checks.
 
 With `insertPragma` enabled, `requirePragma` disabled, and no active cursor, the plugin uses the built-in YAML printer’s prefix and the range end to recognize an insertion.
 
@@ -41,13 +41,13 @@ With `insertPragma` enabled, `requirePragma` disabled, and no active cursor, the
 
 ### Error Locations
 
-When the plugin calls an earlier `preprocess` hook and that hook changes the input, the plugin keeps `yaml`’s diagnostic for the edited text and omits `loc`, which Prettier uses to highlight the source.
+Prettier uses `loc` to highlight errors in the original source. When an earlier `preprocess` hook changes the input, the plugin keeps `yaml`’s diagnostic for the edited text but omits `loc`.
 
-With `insertPragma` enabled and `requirePragma` disabled, the plugin also checks whether pragma insertion could have shifted the error location.
+With `insertPragma` enabled and `requirePragma` disabled, the plugin also omits `loc` if insertion may have shifted the source.
 
-- If the selected printer has no `insertPragma` hook, pragma detection leaves `loc` unchanged even when the text and range match built-in insertion.
-- If the hook is the exact `printers.yaml.insertPragma` function the plugin imports from the ES module build of `prettier/plugins/yaml`, the plugin omits `loc` when the text and range match built-in insertion.
-- Any other function, including the separate copy in Prettier’s CommonJS build, counts as an unknown inserter. The inserter is also unknown if no printer is available. In either case, the plugin omits `loc` even when the file already has a pragma.
+- A printer without an `insertPragma` hook cannot shift the source.
+- For the exact `printers.yaml.insertPragma` function from the plugin’s ES module import, the text and range must match [built-in insertion](#cursor-and-range-formatting).
+- With an unknown inserter or no printer available, the plugin omits `loc` even if the file already has a pragma. The CommonJS build supplies a different function and counts as unknown.
 
 When a custom insertion [bypasses preprocessing](#cursor-and-range-formatting), Prettier reports its own diagnostics against the text after insertion.
 
@@ -55,9 +55,11 @@ When a custom insertion [bypasses preprocessing](#cursor-and-range-formatting), 
 
 The plugin skips its YAML options and input duplicate-key checks for an ignore directive only when `yaml` attaches `# prettier-ignore` as the last line of a leading comment on a document or node. It skips the whole file to avoid rewriting ignored text before Prettier can honor the directive. Blank lines may follow it. Other placements alone leave preprocessing active, including text inside a scalar, inline comments after values, or a leading directive followed by another comment line, even a bare `#`.
 
-For example, `yaml` treats a directive after `key:` as leading when a scalar, collection, or alias starts on a later line. Written `""` and `null` qualify. A tag alone or an absent value does not. A standalone directive before `%YAML` or `%TAG` and an inline directive after `---` in a document with content also count as leading comments. Prettier can still reformat a following collection.
+Attachment depends on the directive’s position and the nodes around it.
 
-Before an empty key (`: value`) following another block or flow mapping entry, `yaml` attaches the directive as an ordinary comment on that key. Between two explicit keys, a directive can attach to the preceding valueless key instead, including in a `!!set`. With a value between that key and the directive, the directive can lead the next key.
+- After `key:`, a scalar, collection, or alias starting on a later line can receive a leading directive. Written `""` and `null` qualify. A tag alone or an absent value does not.
+- After a block or flow mapping entry, a directive before a key with no written content (`: value`) attaches as an ordinary comment. A written empty string (`"": value`) can receive a leading directive. Between explicit keys, the directive can attach to the preceding valueless key instead, including in a `!!set`. An intervening value can let the directive lead the next key.
+- A standalone directive before `%YAML` or `%TAG` and an inline directive after `---` in a document with content count as leading comments. Prettier can still reformat a following collection.
 
 Prettier can move a block scalar value’s leading `# prettier-ignore` onto its header without changing the parsed data, so `yaml` no longer treats it as leading and the next pass applies the file’s YAML options if no other directive qualifies.
 
@@ -67,15 +69,21 @@ The input duplicate-key check matches a node to itself. Otherwise it compares on
 
 Quoting options leave alias nodes intact. Even with `yamlQuoteKeys` enabled, an alias key stays an alias.
 
-In flow-style `!!pairs` and `!!omap` sequences, the colon after an implicit key must be within 1,024 characters of the key’s start. The plugin can push the colon past that limit by quoting a key or adding a missing value. The YAML writer can also turn an explicit or braced entry into an overlong implicit pair. If the serialized YAML exceeds the limit, the plugin passes the entire original input to Prettier. Prettier can then drop an empty value’s colon or a tag or anchor inside braces. The next pass can apply the plugin’s options if the edited keys now fit.
+#### Implicit Key Length
 
-The plugin warns once per affected YAML stream and includes the file path when available. Prettier processes each fenced YAML block as a separate stream.
+In block mappings and single pairs inside flow sequences, `yaml` requires the colon to fall within 1,024 characters of an implicit key’s start. In a block mapping, the plugin silently keeps a plain string key without a tag or anchor unquoted if adding quotes would exceed that limit. This can happen with a key of 1,023 or 1,024 characters even when a quoting option matches it. For tagged, anchored, or non-string keys, the YAML writer can emit an explicit key. Prettier can then drop the explicit marker, leaving an overlong implicit key that fails to parse on the next pass.
+
+In flow-style `!!pairs` and `!!omap` sequences, quoting a key, adding a missing value, or rewriting a braced or explicit pair can push it past that limit. The plugin then discards its own edits to the entire stream and passes the input it received after any earlier preprocessing to Prettier. It warns once and includes the file path when available. Each fenced YAML block is a separate stream.
+
+Prettier can drop an empty value’s colon or a tag or anchor inside braces. If the keys then fit, the next pass can apply the plugin’s options.
+
+#### Key Collisions
 
 A collision occurs when two distinct keys become the same string, either directly through `yamlQuoteKeys` or `yamlQuoteKeysMatching`, or through an alias to an anchored scalar converted by either key option or `yamlQuoteValuesMatching`. Every alias takes the anchor’s new type, even without a collision.
 
-For colliding siblings written directly, an ordinary mapping or `!!set` prints both keys on the first pass and fails duplicate-key validation on the second. In `!!omap`, Prettier rejects them on the first pass. If either sibling is an alias, formatting stays stable, but `yaml` keeps only one mapping entry or `!!set` member and rejects duplicate `!!omap` keys on conversion to JavaScript. `!!pairs` retains both entries across formatting passes and conversion in either case.
+When the keys are **siblings**, direct collisions in ordinary mappings, `!!set`, and `!!omap` fail duplicate-key validation. Depending on the Prettier version and the collection type, formatting fails on the first pass or prints both keys and fails on the second. With an alias on either side, formatting stays stable, but conversion to JavaScript keeps only one mapping entry or set member and rejects duplicate `!!omap` keys. `!!pairs` retains both entries throughout in either case.
 
-When the keys meet through a merge, consumers that apply it, including `yaml` in YAML 1.1, keep an explicit entry in the receiving mapping over a merged one. Among merge sources, the first listed source containing the key wins. Formatting stays stable in both cases.
+When the keys meet through a **merge**, formatting stays stable. Consumers that apply merges, including `yaml` in YAML 1.1, prefer an explicit entry in the receiving mapping. Among merge sources, the first source containing the key wins.
 
 ### Parser Composition
 
@@ -105,6 +113,10 @@ When `yaml` would otherwise choose single quotes under `singleQuote: true`, Pret
 
 An explicitly tagged scalar follows string rules whenever `yaml` resolves it to a JavaScript string, including custom tags and unresolved built-in tags. Quoting options leave explicitly tagged non-strings in their resolved type. The plugin uses the string writer for custom-tagged strings and unresolved `!!int` and `!!float` strings.
 
+Prettier 3.8.x can trim significant trailing whitespace from plain scalars. When the plugin removes the quotes around `"true\u00A0"`, Prettier drops the no-break space and turns the string into the boolean `true`. If the whole scalar disappears, the result can be invalid YAML. For example, `["\u2028", 1]` becomes `[, 1]`.
+
+Prettier can treat a document as empty when its only value is a plain scalar made up of whitespace that JavaScript trims. For example, removing the quotes around a lone `U+2028` can leave a blank document on the next pass.
+
 When a new style assigned to a string node fails to parse as the same string in context, the plugin restores the source style. This can preserve significant whitespace or keep a colon from becoming mapping syntax.
 
 When `yaml` can’t honor a request for plain style, it chooses quotes or a block. If the writer falls back to a block for a multi-line value or explicit key, it uses `yamlBlockStyle`, or literal by default. When the node retains its source block style, the plugin passes any `yamlBlockStyle` setting to `yaml` as `blockQuote` without a read-back check. With or without that setting, `yaml` decides whether to write a block and quotes strings that end in a line break followed by spaces or tabs.
@@ -119,7 +131,9 @@ For `<<` keys with any other `tag:yaml.org,2002:` tag, the output is unspecified
 
 The YAML 1.1 merge writer emits plain `<<` even for strings, so the plugin uses the string writer when it selects a non-plain style for them. An untagged `<<` string value follows the usual style rules. Unnecessary quotes come off by default, value quoting options can request them, and a folded or literal block can keep its style.
 
-In the YAML 1.1 schema, the plugin writes both implicit and explicitly tagged timestamps from their source text. When the schema carries forward in a stream, `yaml` repeats the `%YAML 1.1` directive on later documents. The plugin ends the preceding document with the required `...` marker before any later directives. In the default YAML 1.2 schema, untagged date-like text stays a string, and `yaml` can rewrite an explicit `!!timestamp` in UTC and discard fractional digits beyond milliseconds.
+A comment between documents can become part of a block scalar. The plugin adds `...` before the comment if the root scalar uses block style, is a string with a line break, or is a string starting with `---` or `...`. If the last scalar in a collection is a block string or contains a line break, the plugin checks its last line. An empty line or a trailing space or tab also calls for `...`.
+
+In the YAML 1.1 schema, the plugin writes both implicit and explicitly tagged timestamps from their source text. When the schema carries forward in a stream, `yaml` repeats the `%YAML 1.1` directive on later documents. The plugin writes `%YAML 1.2` when the next document switches back to the default schema, even if `yaml` omits the directive that caused the switch. It ends the preceding document with `...` before later directives. In the default YAML 1.2 schema, untagged date-like text stays a string, and `yaml` can rewrite an explicit `!!timestamp` in UTC and discard fractional digits beyond milliseconds.
 
 ### String Representation
 
