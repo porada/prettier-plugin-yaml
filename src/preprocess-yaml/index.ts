@@ -124,7 +124,9 @@ export default function preprocessYAML(
 
 			if (
 				(ctx.implicitKey === true && typeof item.value !== 'string') ||
-				(!/^["'>|]/.test(scalar) && /\/[*/]|<!--/.test(scalar)) ||
+				(!/^["'>|]/.test(scalar) &&
+					(scalar.trim() !== scalar ||
+						/-->|\/[*/]|<!--/.test(scalar))) ||
 				(!scalar.startsWith('"') && scalar.includes('\\')) ||
 				(NUMBER_PREFIX.test(scalar) &&
 					!STABLE_JSON_DECIMAL.test(scalar))
@@ -193,6 +195,7 @@ export default function preprocessYAML(
 	}
 
 	let hasFlowPairs = false;
+	let needsBoundary = false;
 
 	const scalarVisitor: Parameters<typeof visit>[1] = {
 		// An omitted value has no scalar node. If the pattern matches `null`,
@@ -231,6 +234,21 @@ export default function preprocessYAML(
 		},
 		Scalar(key, node, path) {
 			const { type, value } = node;
+			const isBlock = type === BLOCK_FOLDED || type === BLOCK_LITERAL;
+			const multiline = typeof value === 'string' && value.includes('\n');
+
+			// Root blocks can contain tagged data such as `!!binary`. Inside
+			// collections, Prettier can trim trailing whitespace or treat the
+			// document comment as part of the block’s last blank line.
+			needsBoundary =
+				key === null
+					? isBlock ||
+						multiline ||
+						(typeof value === 'string' &&
+							/^(?:---|\.\.\.)/u.test(value))
+					: (isBlock || multiline) &&
+						typeof value === 'string' &&
+						/(?:^|\n)\n$|[\t ]\n?$/u.test(value);
 
 			// Match and quote numbers and timestamps by their source text to
 			// preserve numeric precision and avoid local time zone conversions.
@@ -300,8 +318,6 @@ export default function preprocessYAML(
 							ancestor.flow === true)
 				);
 
-			const isBlock = type === BLOCK_FOLDED || type === BLOCK_LITERAL;
-
 			if (!isKey && isBlock && !isInFlowCollection) {
 				return;
 			}
@@ -309,7 +325,6 @@ export default function preprocessYAML(
 			// For values outside flow collections, `yamlBlockStyle` overrides
 			// the whitespace check. Required quotes take precedence over both.
 			const requiresQuotes = QUOTED_ONLY_CHARACTERS.test(value);
-			const multiline = value.includes('\n');
 
 			if (
 				!isKey &&
@@ -335,14 +350,34 @@ export default function preprocessYAML(
 	};
 
 	for (const [index, document] of documents.entries()) {
+		const previousNeedsBoundary = needsBoundary;
+
+		needsBoundary = false;
 		visit(document, scalarVisitor);
 
-		// A later document’s directives require a `...` marker at the end of
-		// the preceding document.
-		const previousDocument = documents[index - 1];
+		const previous = documents[index - 1];
 
-		if (previousDocument && document.directives.toString(document)) {
-			previousDocument.directives.docEnd = true;
+		if (!previous) {
+			continue;
+		}
+
+		// An unused `%TAG` directive can reset the schema to YAML 1.2. If the
+		// writer drops it, the next document can inherit YAML 1.1.
+		if (
+			previous.directives.yaml.version === '1.1' &&
+			document.directives.yaml.version === '1.2'
+		) {
+			document.directives.yaml.explicit = true;
+		}
+
+		// Directives require the preceding document to end with `...`. This
+		// also keeps later comments out of its final block scalar.
+		if (
+			document.directives.toString(document) ||
+			(previousNeedsBoundary &&
+				(previous.comment ?? document.commentBefore))
+		) {
+			previous.directives.docEnd = true;
 		}
 	}
 
@@ -533,7 +568,13 @@ function readsBack(
 	let prefix = doc.directives!.docStart ? '---\n' : '';
 
 	if (!indent) {
-		source = `${prefix}${text}`;
+		source = prefix + text;
+
+		// A comment on the block header makes `yaml` insert a blank line before
+		// the document comment. A `|+` or `>+` block keeps that line.
+		if (doc.comment && !doc.directives!.docEnd) {
+			source += item.comment ? '\n\n#' : '\n#';
+		}
 	} else if (inFlow) {
 		source = implicitKey ? `{ ${text}: _ }` : `[ ${text} ]`;
 	} else {

@@ -948,6 +948,30 @@ test.each([
 	},
 	{
 		filepath: '.prettierrc',
+		input: '"true\u2028-->"\n',
+		options: {},
+		output: 'true\u2028-->\n',
+	},
+	{
+		filepath: '.prettierrc',
+		input: '{"foo": "\u00A01"}\n',
+		options: {},
+		output: '{ foo: \u00A01 }\n',
+	},
+	{
+		filepath: '.prettierrc',
+		input: '{"foo": "true\u00A0"}\n',
+		options: {},
+		output: '{ foo: true\u00A0 }\n',
+	},
+	{
+		filepath: '.lintstagedrc',
+		input: '["\u2028", 1]\n',
+		options: {},
+		output: '[\u2028, 1]\n',
+	},
+	{
+		filepath: '.prettierrc',
 		input: '{foo: "+ /**/ 1"}\n',
 		options: {},
 		output: '{ foo: + /**/ 1 }\n',
@@ -1516,6 +1540,121 @@ test('keeps quotes when a line in a multi-line string ends with a colon', async 
 
 	expect(output).toBe(expectedOutput);
 });
+
+test.each([
+	{
+		context: 'a root string followed by a comment',
+		input: '"\\n"\n# foo\n',
+		options: {},
+		output: '"\\n"\n# foo\n',
+	},
+	{
+		context: 'a root string with both inline and document comments',
+		input: '"foo\\n\\n" # Comment 1\n# Comment 2\n',
+		options: {},
+		output: '"foo\\n\\n" # Comment 1\n\n# Comment 2\n',
+	},
+	{
+		context: 'a comment before the next document',
+		input: '"foo: bar\\nbaz"\n\n# qux\n\n---\nquux: 1\n',
+		options: {},
+		output: '|-\n  foo: bar\n  baz\n...\n# qux\n---\nquux: 1\n',
+	},
+	{
+		context: 'a root string starting with a document marker',
+		input: '"---"\n\n# Comment\n\n---\nbar: 1\n',
+		options: {},
+		output: '|-\n  ---\n...\n# Comment\n---\nbar: 1\n',
+	},
+	{
+		context:
+			'a separate comment after a nested block with one final line break',
+		input: 'foo: |\n  bar\n# Comment\n---\nbaz: 1\n',
+		options: {},
+		output: 'foo: |\n  bar\n\n\n# Comment\n---\nbaz: 1\n',
+	},
+	{
+		context: 'two final line breaks in a map before a document comment',
+		input: 'foo: "bar\\n\\n"\n# Comment\n---\nbaz: 1\n',
+		options: {},
+		output: 'foo: |+\n  bar\n\n... # Comment\n---\nbaz: 1\n',
+	},
+	{
+		context:
+			'a space on the last line of a block before a document comment',
+		input: 'foo: "bar\\n \\n"\n# Comment\n---\nbaz: 1\n',
+		options: {},
+		output: 'foo: |+\n  bar\n   \n... # Comment\n---\nbaz: 1\n',
+	},
+	{
+		context: 'a trailing tab before a line break and a document comment',
+		input: '- "foo\\t\\n"\n# Comment\n---\nbar: 1\n',
+		options: {},
+		output: '- |\n  foo\t\n... # Comment\n---\nbar: 1\n',
+	},
+	{
+		context: 'a trailing space in a block without a final line break',
+		input: 'foo: |-\n  bar \n# Comment\n---\nbaz: 1\n',
+		options: {},
+		output: 'foo: |-\n  bar \n... # Comment\n---\nbaz: 1\n',
+	},
+	{
+		context: 'a binary block before a document comment',
+		input: '!!binary |\n  Zm9v\n\n# Comment\n\n---\nbar: 1\n',
+		options: {},
+		output: '!!binary |-\n  Zm9v\n...\n# Comment\n---\nbar: 1\n',
+	},
+	{
+		context: 'a single-line block before a document comment',
+		input: '|-\n  foo\n\n# Comment\n\n---\nbar: 1\n',
+		options: {},
+		output: '|-\n  foo\n...\n# Comment\n---\nbar: 1\n',
+	},
+	{
+		context: 'a line break in a map before a document comment',
+		input: 'foo: "\\n"\n# Comment\n---\nbar: 1\n',
+		options: {},
+		output: 'foo: |+\n\n... # Comment\n---\nbar: 1\n',
+	},
+	{
+		context: 'a line break in a sequence before a document comment',
+		input: '- "\\n"\n# Comment\n---\nbar: 1\n',
+		options: {},
+		output: '- |+\n\n... # Comment\n---\nbar: 1\n',
+	},
+	{
+		context: 'a folded string before a comment',
+		input: '"foo: bar\\nbaz"\n\n# qux\n\n---\nquux: 1\n',
+		options: { yamlBlockStyle: 'folded' },
+		output: '>-\n  foo: bar\n\n  baz\n...\n# qux\n---\nquux: 1\n',
+	},
+	{
+		context: 'a blank line before a trailing document comment',
+		input: '"\\n"\n# foo\n---\nbar: 1\n',
+		options: {},
+		output: '|+\n\n... # foo\n---\nbar: 1\n',
+	},
+	{
+		context: 'the YAML 1.2 schema after an unused tag directive',
+		input: '%YAML 1.1\n---\nfoo: 1\n...\n%TAG !e! tag:e,2000:\n---\nbar: "yes"\nbaz: 010\n',
+		options: {},
+		output: '%YAML 1.1\n---\nfoo: 1\n...\n%YAML 1.2\n---\nbar: yes\nbaz: 010\n',
+	},
+] as const)(
+	'preserves $context',
+	async ({ input, options: overrides, output: expectedOutput }) => {
+		const options = {
+			parser: 'yaml',
+			plugins: [pluginYAML],
+			...overrides,
+		};
+		const output = await format(input, options);
+
+		expect(output).toBe(expectedOutput);
+		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
+		await expect(format(output, options)).resolves.toBe(output);
+	}
+);
 
 test.each([
 	{ input: 'foo: " \\n"\n', options: {}, output: 'foo: "\\ \\n"\n' },

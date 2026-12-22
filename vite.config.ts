@@ -19,6 +19,7 @@ export default defineConfig({
 				100: true,
 			},
 		},
+		taskTitleValueFormatTruncate: 0,
 		typecheck: {
 			enabled: true,
 		},
