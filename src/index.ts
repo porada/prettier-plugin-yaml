@@ -1,4 +1,9 @@
-import type { Parser, ParserOptions, Plugin } from 'prettier';
+import type {
+	ChoiceSupportOption,
+	Parser,
+	ParserOptions,
+	Plugin,
+} from 'prettier';
 import type { ParseWithCompatibility, PluginOptions } from './types/index.d.ts';
 import { parsers as prettierParsers } from 'prettier/plugins/yaml';
 import {
@@ -94,7 +99,9 @@ export const options = {
 				value: 'literal',
 			},
 		],
-	},
+	} satisfies ChoiceSupportOption<
+		NonNullable<PluginOptions['yamlBlockStyle']>
+	>,
 	yamlCollectionStyle: {
 		category: 'YAML',
 		description: 'Choose how to format maps and sequences.',
@@ -109,7 +116,9 @@ export const options = {
 				value: 'flow',
 			},
 		],
-	},
+	} satisfies ChoiceSupportOption<
+		NonNullable<PluginOptions['yamlCollectionStyle']>
+	>,
 	yamlQuoteKeys: {
 		category: 'YAML',
 		description:

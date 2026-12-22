@@ -34,6 +34,13 @@ test('exposes correct public API', () => {
 	checkOption('yamlQuoteValues');
 	checkOption('yamlQuoteValuesMatching');
 
+	expectTypeOf(pluginYAML.options.yamlBlockStyle.choices)
+		.items.toHaveProperty('value')
+		.toEqualTypeOf<NonNullable<PluginOptions['yamlBlockStyle']>>();
+	expectTypeOf(pluginYAML.options.yamlCollectionStyle.choices)
+		.items.toHaveProperty('value')
+		.toEqualTypeOf<NonNullable<PluginOptions['yamlCollectionStyle']>>();
+
 	expectTypeOf<PluginOptions>().toEqualTypeOf<{
 		yamlBlockStyle?: 'folded' | 'literal' | undefined;
 		yamlCollectionStyle?: 'block' | 'flow' | undefined;
@@ -1391,6 +1398,34 @@ qux: ${tag} "# Comment"
 		const output = await format(input, options);
 
 		expect(output).toBe(expectedOutput);
+	}
+);
+
+test.each([
+	{ option: 'yamlQuoteValues', settings: { yamlQuoteValues: true } },
+	{
+		option: 'yamlQuoteValuesMatching',
+		settings: { yamlQuoteValuesMatching: '^foo' },
+	},
+])(
+	'gives `$option` precedence over literal block style',
+	async ({ settings }) => {
+		const input = 'foo: foo\n\n  bar\n';
+		const baseline = {
+			parser: 'yaml',
+			plugins: [pluginYAML],
+			yamlBlockStyle: 'literal' as const,
+		};
+		const options = { ...baseline, ...settings };
+
+		const output = await format(input, options);
+
+		await expect(format(input, baseline)).resolves.toBe(
+			'foo: |-\n  foo\n  bar\n'
+		);
+		expect(output).toBe('foo: "foo\\nbar"\n');
+		await expect(format(output, options)).resolves.toBe(output);
+		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
 	}
 );
 
