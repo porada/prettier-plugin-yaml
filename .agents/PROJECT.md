@@ -21,13 +21,17 @@ Use the [library comparisons](../AGENTS.md#review-formatting-behavior) to identi
 
 - Prettier trims whitespace from both ends of **front matter** before parsing the YAML. If the plugin removes quotes there, the next pass can change a key or value. For example, a final `"true\u00A0"` can become the boolean `true`. A final block scalar can lose spaces, tabs, or line breaks.
 - During **serialization**, `yaml` can rewrite unresolved `!!bool` or `!!null` strings or move a comment on a later pass. If `yaml` alone reproduces a data change, the next pass applies the options to that new data. For example, `yaml` writes `!!str {}` as the string `undefined`, which `yamlQuoteValues` then quotes.
-- During **printing**, plain Prettier can add line breaks to block scalars. It can also turn a valid explicit key into an invalid multi-line implicit key. This can happen after quote removal leaves a plain multi-line string inside a flow mapping used as an explicit key in a block mapping. For example, after default quote removal in `? { a: "foo\nbar" }` followed by `: val`, Prettier drops the explicit key marker. The next pass rejects the multi-line implicit key. The exclusion requires valid, data-preserving intermediate YAML consistent with the enabled options.
+- During **printing**, plain Prettier can add line breaks to block scalars. The exclusion requires valid, data-preserving intermediate YAML consistent with the enabled options.
 
 ### Collections
 
+The plugin doesn’t support sequences or mappings as keys. A string inside such a key can gain a line break on each pass. When the key is a multi-line flow mapping, Prettier can drop the `?` marker and produce invalid YAML.
+
 In a `!!set`, `yamlQuoteValuesMatching` skips the required null value of each member, whether written or omitted. With `yamlCollectionStyle: 'block'`, empty mappings and sequences keep their `{}` and `[]` delimiters.
 
-Prettier can drop the colon from a block or flow mapping entry with no written value, leaving the key alone. If every entry then omits its value, `yaml` no longer treats the keys as implicit on the next pass. It can write a previously quoted multi-line string key in plain style without changing the data. The third pass is stable.
+A scalar key is multi-line if its parsed string contains a carriage return (`\r`) or line feed (`\n`), even when written as an escape. The [second-pass stability requirement](../AGENTS.md#review-formatting-behavior) covers single-line keys and multi-line values. It excludes layout changes caused by a multi-line key, including changes to neighboring entries and enclosing collections. The rules for quoting, data preservation, and valid output still apply, subject to their documented exceptions.
+
+For example, Prettier can add or drop a colon when a mapping entry has no written value. This can change whether `yaml` treats the keys as implicit on the next pass. It may then add or remove quotes around a multi-line key or spell out its omitted value as `null` without changing the data.
 
 ### Cursor and Range Formatting
 
@@ -66,7 +70,9 @@ Prettier can move a block scalar value’s leading `# prettier-ignore` onto its 
 
 ### Key Quoting
 
-The input duplicate-key check matches a node to itself. Otherwise it compares only scalars, using strict equality of resolved values except for two non-`NaN` numbers with source text for both, which it compares by exact numeric value. Distinct `NaN` nodes, separately resolved objects such as timestamps, and structurally equal but distinct collections do not match. Tag resolution can also enforce its own duplicate-key rules. For example, `!!omap` rejects two `NaN` keys.
+The plugin reports duplicate mapping keys by design. It doesn’t detect every duplicate.
+
+The input duplicate-key check matches a node to itself. Otherwise it compares only scalars, using strict equality of resolved values except for two non-`NaN` numbers with source text for both, which it compares by exact numeric value. Distinct `NaN` nodes and separately resolved objects such as timestamps do not match. Tag resolution can also enforce its own duplicate-key rules. For example, `!!omap` rejects two `NaN` keys.
 
 Quoting options leave alias nodes intact. Even with `yamlQuoteKeys` enabled, an alias key stays an alias.
 
@@ -139,8 +145,6 @@ In the YAML 1.1 schema, the plugin writes both implicit and explicitly tagged ti
 ### String Representation
 
 For all four quoting options, a scalar is in key position only when it is itself the key of a parsed pair. Every other scalar is in value position, including mapping values, ordinary sequence items, and a scalar at the document root.
-
-The same rule applies inside a collection used as a key. In `[1, 2]: 3`, all three numbers are in value position. In `{ a: b }: c`, only `a` is in key position.
 
 In a sequence explicitly tagged `!!pairs` or `!!omap`, `yaml` resolves a bare entry such as `- foo` to a pair with `foo` as its key.
 

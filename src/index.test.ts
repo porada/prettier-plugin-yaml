@@ -1510,9 +1510,9 @@ test.each([
 		output: 'foo:\n  bar: { baz: qux\n\n        quux }\n',
 	},
 	{
-		input: '? [\n  foo\n\n  bar,\n]\n: baz\n',
+		input: 'foo: [\n  bar\n\n  baz,\n]\n',
 		options: { yamlBlockStyle: 'literal' },
-		output: '? [\n    foo\n\n    bar,\n  ]\n: baz\n',
+		output: 'foo: [\n    bar\n\n    baz,\n  ]\n',
 	},
 	{
 		input: 'foo:\n  - { bar: baz\n\n      qux }\n  - quux: baz\n\n      qux\n',

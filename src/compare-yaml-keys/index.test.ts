@@ -1,28 +1,24 @@
 import { expect, test } from 'vite-plus/test';
-import { parseDocument, Scalar, YAMLMap, YAMLSeq } from 'yaml';
+import { Alias, parseDocument, Scalar } from 'yaml';
 import createYAMLKeyComparator from './index.ts';
 
 const compareYAMLKeys = createYAMLKeyComparator();
 
 test('matches identical nodes', () => {
 	const nanScalar = new Scalar(Number.NaN);
-	const map = new YAMLMap();
-	const seq = new YAMLSeq();
+	const alias = new Alias('foo');
 
 	expect(compareYAMLKeys(nanScalar, nanScalar)).toBe(true);
-	expect(compareYAMLKeys(map, map)).toBe(true);
-	expect(compareYAMLKeys(seq, seq)).toBe(true);
+	expect(compareYAMLKeys(alias, alias)).toBe(true);
 });
 
-test('preserves distinct non-scalar keys', () => {
+test('distinguishes alias keys from scalars and other aliases', () => {
+	const alias = new Alias('foo');
 	const scalar = new Scalar('foo');
 
-	expect(compareYAMLKeys(new YAMLMap(), scalar)).toBe(false);
-	expect(compareYAMLKeys(scalar, new YAMLMap())).toBe(false);
-	expect(compareYAMLKeys(new YAMLSeq(), scalar)).toBe(false);
-	expect(compareYAMLKeys(scalar, new YAMLSeq())).toBe(false);
-	expect(compareYAMLKeys(new YAMLMap(), new YAMLMap())).toBe(false);
-	expect(compareYAMLKeys(new YAMLSeq(), new YAMLSeq())).toBe(false);
+	expect(compareYAMLKeys(alias, scalar)).toBe(false);
+	expect(compareYAMLKeys(scalar, alias)).toBe(false);
+	expect(compareYAMLKeys(alias, new Alias('foo'))).toBe(false);
 });
 
 test('compares non-numeric scalar values', () => {
