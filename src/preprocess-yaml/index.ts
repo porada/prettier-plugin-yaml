@@ -1,5 +1,11 @@
 import type { ParserOptions, Printer } from 'prettier';
-import type { Node, ScalarTag, YAMLError } from 'yaml';
+import type {
+	Node,
+	ParseOptions,
+	ScalarTag,
+	SchemaOptions,
+	YAMLError,
+} from 'yaml';
 import type { StringifyContext } from 'yaml/util';
 import type { PluginOptions, PreprocessState } from '../types/index.d.ts';
 import { utils } from 'prettier/doc';
@@ -7,6 +13,7 @@ import { printers as prettierPrinters } from 'prettier/plugins/yaml';
 import {
 	isCollection,
 	isMap,
+	isPair,
 	isSeq,
 	parseAllDocuments,
 	parseDocument,
@@ -138,7 +145,7 @@ export default function preprocessYAML(
 		};
 	}
 
-	const documents = parseAllDocuments(text, {
+	const parseOptions: ParseOptions & SchemaOptions = {
 		customTags: (tags) =>
 			tags.map((tag) => {
 				if (typeof tag === 'string' || !tag.stringify) {
@@ -159,7 +166,18 @@ export default function preprocessYAML(
 			}),
 		// Compare numeric keys by source text to avoid rounding errors.
 		uniqueKeys: createYAMLKeyComparator(),
-	});
+	};
+
+	// Markdown omits the line break before a closing fence. HTML and Vue pass
+	// the full script contents, even when they end in a line break.
+	const { parentParser } = options;
+	const embedded = typeof parentParser === 'string';
+	const inMarkdown =
+		embedded && ['markdown', 'mdx', 'remark'].includes(parentParser);
+	const documents = parseAllDocuments(
+		inMarkdown ? `${text}\n` : text,
+		parseOptions
+	);
 
 	if (documents.some(hasPrettierIgnore)) {
 		return text;
@@ -186,16 +204,33 @@ export default function preprocessYAML(
 		return text;
 	}
 
-	for (const document of documents) {
+	for (const [index, document] of documents.entries()) {
 		const [error] = document.errors;
 
 		if (error) {
-			throw createSyntaxError(error, text, state);
+			// Prefer the original error. Restoring the line break can shift
+			// end-of-input positions or reveal a duplicate key.
+			const originalError = inMarkdown
+				? parseAllDocuments(text, parseOptions)[index]?.errors[0]
+				: undefined;
+
+			throw createSyntaxError(originalError ?? error, text, state);
 		}
 	}
 
+	const quoteNull = valuePattern?.test('null');
 	let hasFlowPairs = false;
 	let needsBoundary = false;
+
+	// Prettier trims front matter. Switching to block style can remove the
+	// closing delimiter that protects the last value’s trailing whitespace.
+	let lastValue: unknown = embedded ? documents.at(-1)?.contents : undefined;
+
+	while (isCollection(lastValue)) {
+		const item = lastValue.items.at(-1);
+
+		lastValue = isPair(item) ? item.value : item;
+	}
 
 	const scalarVisitor: Parameters<typeof visit>[1] = {
 		// An omitted value has no scalar node. If the pattern matches `null`,
@@ -212,11 +247,7 @@ export default function preprocessYAML(
 				hasFlowPairs = true;
 			}
 
-			if (
-				pair.value !== null ||
-				!valuePattern?.test('null') ||
-				isYAMLSet(collection)
-			) {
+			if (pair.value !== null || !quoteNull || isYAMLSet(collection)) {
 				return;
 			}
 
@@ -236,6 +267,10 @@ export default function preprocessYAML(
 			const isBlock = type === BLOCK_FOLDED || type === BLOCK_LITERAL;
 			const isString = typeof value === 'string';
 			const multiline = isString && value.includes('\n');
+			const hasTrailingWhitespace =
+				(isBlock || multiline) &&
+				isString &&
+				/(?:^|\n)\n$|[\t ]\n?$/u.test(value);
 
 			// Root blocks can contain tagged data such as `!!binary`. Inside
 			// collections, Prettier can trim trailing whitespace or treat the
@@ -245,9 +280,7 @@ export default function preprocessYAML(
 					? isBlock ||
 						multiline ||
 						(isString && /^(?:---|\.\.\.)/u.test(value))
-					: (isBlock || multiline) &&
-						isString &&
-						/(?:^|\n)\n$|[\t ]\n?$/u.test(value);
+					: hasTrailingWhitespace;
 
 			const isKey = key === 'key';
 			const pattern = isKey ? keyPattern : valuePattern;
@@ -307,6 +340,30 @@ export default function preprocessYAML(
 						(yamlCollectionStyle === 'flow' ||
 							ancestor.flow === true)
 				);
+
+			// Prettier can add blank lines or trim whitespace in block keys.
+			// Protect the last value in both front matter and fenced code
+			// because the YAML parser can’t tell them apart.
+			if (
+				(node === lastValue || isKey) &&
+				!isInFlowCollection &&
+				hasTrailingWhitespace &&
+				(type === QUOTE_DOUBLE || type === QUOTE_SINGLE) &&
+				(isKey || !yamlBlockStyle)
+			) {
+				// With `proseWrap: 'preserve'`, Prettier can drop the `?` and
+				// put the colon inside the last comment line.
+				if (
+					isKey &&
+					options.proseWrap === 'preserve' &&
+					node.comment?.includes('\n')
+				) {
+					node.comment = node.comment.replaceAll('\n', ' ');
+				}
+
+				node.type = QUOTE_DOUBLE;
+				return;
+			}
 
 			if (!isKey && isBlock && !isInFlowCollection) {
 				return;
@@ -414,7 +471,8 @@ export default function preprocessYAML(
 		preserveYAMLDocument(options);
 	}
 
-	return output;
+	// The parent printer supplies the line break after embedded YAML.
+	return embedded ? output.slice(0, -1) : output;
 }
 
 /**

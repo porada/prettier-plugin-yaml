@@ -634,6 +634,60 @@ test('warns once when several keys would exceed the limit in flow style', async 
 	await expect(format(output, options)).resolves.toBe(output);
 });
 
+test.each([
+	{ input: '? "foo\\n\\n"\n', output: '"foo\\n\\n":\n' },
+	{ input: "? 'foo\n\n\n  '\n", output: '"foo\\n\\n":\n' },
+	{ input: '? "bar"\n? "foo\\n\\n"\n', output: 'bar:\n"foo\\n\\n":\n' },
+	{
+		input: '? "foo\\n\\n"\n? "bar\\n\\n"\n',
+		output: '"foo\\n\\n":\n"bar\\n\\n":\n',
+	},
+	{ input: '? "foo \\n"\n? bar\n', output: '"foo\\ \\n":\nbar:\n' },
+	{ input: '? "foo\\nbar "\n? baz\n', output: '"foo\\nbar ":\nbaz:\n' },
+	{ input: '? "foo\\nbar\\t"\n? baz\n', output: '"foo\\nbar\\t":\nbaz:\n' },
+	{
+		input: '? "foo\\n\\n" # Comment 1\n# Comment 2\n',
+		output: '? "foo\\n\\n" # Comment 1  Comment 2\n',
+	},
+	{
+		input: '? "foo\\n\\n" # Comment 1\n# Comment 2\n? bar\n',
+		output: '? "foo\\n\\n" # Comment 1  Comment 2\n\nbar:\n',
+	},
+	{
+		input: '{ ? "foo\\nbar " }\n',
+		singleQuote: true,
+		output: "{\n  'foo\n\n  bar ',\n}\n",
+	},
+])(
+	'preserves trailing whitespace in quoted multi-line keys',
+	async ({ input, output: expectedOutput, ...settings }) => {
+		const options = { parser: 'yaml', plugins: [pluginYAML], ...settings };
+
+		const output = await format(input, options);
+
+		expect(output).toBe(expectedOutput);
+		await expect(format(output, options)).resolves.toBe(output);
+		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
+	}
+);
+
+test.each(['always', 'never'] as const)(
+	'keeps comment lines separate after a multi-line key with `proseWrap` set to `%s`',
+	async (proseWrap) => {
+		const input =
+			'- "foo\\n\\n":\n    # Comment 1\n    # Comment 2\n- "bar\\nbaz": qux\n';
+		const options = { parser: 'yaml', plugins: [pluginYAML], proseWrap };
+
+		const output = await format(input, options);
+
+		expect(output).toBe(
+			'- ? "foo\\n\\n"\n  # Comment 1\n  # Comment 2\n- "bar\\nbaz": qux\n'
+		);
+		await expect(format(output, options)).resolves.toBe(output);
+		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
+	}
+);
+
 test('fills in omitted values with `"null"` after unquoting a long key', async () => {
 	const key = 'a'.repeat(1023);
 	const input = `!!pairs ["${key}", bar]\n`;
@@ -803,6 +857,160 @@ test('applies YAML options to Markdown front matter', async () => {
 
 	expect(output).toBe('---\nfoo:\n  - "bar"\n  - "baz"\n---\n\n# Heading\n');
 	await expect(format(output, options)).resolves.toBe(output);
+});
+
+test('preserves final line breaks in YAML embedded in Vue', async () => {
+	const opening = '<script lang="yaml">\n';
+	const closing = '</script>\n';
+	const input = 'foo: |+\n  bar\n\n';
+	const options = {
+		parser: 'vue' as const,
+		plugins: [pluginYAML],
+		yamlQuoteValues: true,
+	};
+
+	const output = await format(opening + input + closing, options);
+
+	expect(output).toBe(`${opening}foo: "bar\\n\\n"\n${closing}`);
+	await expect(format(output, options)).resolves.toBe(output);
+	expect(
+		parseYAML(output.slice(opening.length, -closing.length))
+	).toStrictEqual(parseYAML(input));
+});
+
+test.each(['markdown', 'mdx', 'remark'])(
+	'preserves final blank lines in fenced YAML with the `%s` parser',
+	async (parser) => {
+		const opening = '```yaml\n';
+		const closing = '```\n';
+		const input = 'foo: "bar"\nbaz: |+\n  qux\n\n';
+		const options = { parser, plugins: [pluginYAML] };
+
+		const output = await format(opening + input + closing, options);
+
+		expect(output).toBe(`${opening}foo: bar\nbaz: |+\n  qux\n\n${closing}`);
+		await expect(format(output, options)).resolves.toBe(output);
+		expect(
+			parseYAML(output.slice(opening.length, -closing.length))
+		).toStrictEqual(parseYAML(input));
+	}
+);
+
+test.each([
+	{
+		input: 'foo: "bar\\n\\n"\n',
+		options: { yamlBlockStyle: 'folded' as const },
+		output: 'foo: >+\n  bar\n\n',
+	},
+	{
+		input: '!!set\n? "foo"\n? |+\n  bar\n\n',
+		options: {},
+		output: '!!set\n? foo\n? |+\n  bar\n\n',
+	},
+	{
+		input: '!!set\n? "foo"\n? "bar\\n\\n"\n',
+		options: { yamlBlockStyle: 'literal' as const },
+		output: '!!set\n? foo\n? "bar\\n\\n"\n',
+	},
+	{
+		input: 'foo: "bar\\n\\n"\n---\nbaz: "qux\\n\\n"\n',
+		options: {},
+		output: 'foo: |+\n  bar\n\n---\nbaz: "qux\\n\\n"\n',
+	},
+	{
+		input: 'foo: |+\n  bar\n\n',
+		options: { singleQuote: true, yamlCollectionStyle: 'flow' as const },
+		output: "{ foo: 'bar\n\n\n    ' }\n",
+	},
+])(
+	'preserves final line breaks in a fenced YAML block',
+	async ({ input, options: settings, output: expectedOutput }) => {
+		const options = {
+			parser: 'markdown' as const,
+			plugins: [pluginYAML],
+			...settings,
+		};
+		const opening = '```yaml\n';
+		const closing = '```\n';
+
+		const output = await format(opening + input + closing, options);
+
+		expect(output).toBe(opening + expectedOutput + closing);
+		await expect(format(output, options)).resolves.toBe(output);
+		expect(
+			parseYAML(output.slice(opening.length, -closing.length))
+		).toStrictEqual(parseYAML(input));
+	}
+);
+
+test.each([
+	{
+		input: 'foo: "bar\\n\\n"\nbaz: "qux\\n\\n"\n',
+		output: 'foo: |+\n  bar\n\nbaz: "qux\\n\\n"\n',
+	},
+	{
+		input: 'foo: "bar\\n\\n" # Comment 1\n  # Comment 2\n',
+		output: 'foo:\n  "bar\\n\\n"\n  # Comment 1\n  # Comment 2\n',
+	},
+	{
+		input: "foo: 'bar'\nbaz: 'qux\n\n\n  '\n",
+		output: 'foo: bar\nbaz: "qux\\n\\n"\n',
+	},
+	{
+		input: 'foo: ["bar\\n \\n"]\n',
+		output: 'foo:\n  - "bar\\n\\ \\n"\n',
+	},
+	{
+		input: 'foo: "bar \\n"\n',
+		output: 'foo: "bar\\ \\n"\n',
+	},
+	{
+		input: 'foo: {bar: "baz\\n\\n"}\n',
+		output: 'foo:\n  bar: "baz\\n\\n"\n',
+	},
+	{
+		input: '!!set\n? "foo \\n"\n: null\n',
+		output: '!!set\n? "foo\\ \\n"\n',
+	},
+])(
+	'preserves trailing whitespace in quoted strings in Markdown front matter',
+	async ({ input, output: expectedOutput }) => {
+		const options = {
+			parser: 'markdown' as const,
+			plugins: [pluginYAML],
+			yamlCollectionStyle: 'block' as const,
+		};
+		const delimiter = '---\n';
+
+		const output = await format(delimiter + input + delimiter, options);
+
+		expect(output).toBe(delimiter + expectedOutput + delimiter);
+		await expect(format(output, options)).resolves.toBe(output);
+		expect(
+			parseYAML(output.slice(delimiter.length, -delimiter.length))
+		).toStrictEqual(parseYAML(input));
+	}
+);
+
+test('removes unnecessary quotes from the last value in Markdown front matter', async () => {
+	const input = '---\nfoo: "bar"\n---\n';
+	const options = { parser: 'markdown' as const, plugins: [pluginYAML] };
+
+	const output = await format(input, options);
+
+	expect(output).toBe('---\nfoo: bar\n---\n');
+	await expect(format(output, options)).resolves.toBe(output);
+});
+
+test('uses block style for a string with final blank lines in a YAML file', async () => {
+	const input = 'foo: "bar\\n\\n"\n';
+	const options = { parser: 'yaml' as const, plugins: [pluginYAML] };
+
+	const output = await format(input, options);
+
+	expect(output).toBe('foo: |+\n  bar\n\n');
+	await expect(format(output, options)).resolves.toBe(output);
+	expect(parseYAML(output)).toStrictEqual(parseYAML(input));
 });
 
 test('treats a cursor as inactive before a byte order mark and active after it', async () => {

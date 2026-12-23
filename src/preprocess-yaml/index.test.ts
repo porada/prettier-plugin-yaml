@@ -791,6 +791,43 @@ baz: quux
 	expect(error.cause).toHaveProperty('message', error.message);
 });
 
+test('detects duplicate keys after restoring the final line break in fenced YAML', () => {
+	const input = '"foo\\n\\n": bar\n? |+\n  foo\n';
+	const error = getSyntaxError(() =>
+		preprocess(input, { parentParser: 'markdown' })
+	);
+
+	expect(error.message).toBe(parseDocument(`${input}\n`).errors[0]!.message);
+	expect(error).toHaveProperty('loc', {
+		end: { column: 4, line: 2 },
+		start: { column: 3, line: 2 },
+	});
+	expect(error.cause).toBeInstanceOf(YAMLParseError);
+	expect(error.cause).toHaveProperty('code', 'DUPLICATE_KEY');
+});
+
+test.each([
+	{ input: 'foo: "bar', line: 1 },
+	{ input: 'foo: bar\n---\nbaz: "qux', line: 3 },
+])(
+	'reports the original end position of an unterminated string in Markdown',
+	({ input, line }) => {
+		const error = getSyntaxError(() =>
+			preprocess(input, { parentParser: 'markdown' })
+		);
+
+		expect(error.message).toBe(
+			parseAllDocuments(input).at(-1)!.errors[0]!.message
+		);
+		expect(error).toHaveProperty('loc', {
+			end: { column: 11, line },
+			start: { column: 10, line },
+		});
+		expect(error.cause).toBeInstanceOf(YAMLParseError);
+		expect(error.cause).toHaveProperty('message', error.message);
+	}
+);
+
 test('reports YAML errors without source locations after prior `preprocess` hooks', () => {
 	const input = 'foo: bar\n';
 	const preprocessedInput = 'foo: bar\nfoo: baz\n';
