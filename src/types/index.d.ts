@@ -12,16 +12,14 @@ export interface PluginOptions {
 	 */
 	yamlCollectionStyle?: 'block' | 'flow' | undefined;
 	/**
-	 * Quote all scalar mapping keys. Preserves YAML merge keys and explicitly
-	 * tagged non-string keys. Removes unnecessary quotes when disabled.
+	 * Quote scalar mapping keys. Removes unnecessary quotes when disabled.
 	 *
 	 * @default false
 	 */
 	yamlQuoteKeys?: boolean | undefined;
 	/**
 	 * Quote scalar mapping keys that match a regular expression. Matches
-	 * non-string keys by their string representation. Preserves YAML merge keys
-	 * and explicitly tagged non-string keys.
+	 * non-string keys by their string representation.
 	 */
 	yamlQuoteKeysMatching?: string | undefined;
 	/**
@@ -33,8 +31,7 @@ export interface PluginOptions {
 	yamlQuoteValues?: boolean | undefined;
 	/**
 	 * Quote values that match a regular expression. Matches non-string values
-	 * by their string representation. Preserves explicitly tagged non-string
-	 * values. Takes precedence over `yamlBlockStyle`.
+	 * by their string representation. Takes precedence over `yamlBlockStyle`.
 	 */
 	yamlQuoteValuesMatching?: string | undefined;
 }

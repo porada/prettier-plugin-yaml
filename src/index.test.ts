@@ -1453,6 +1453,23 @@ test.each([
 	}
 );
 
+test('quotes matching tagged strings and converts only untagged scalars to strings', async () => {
+	const input = '!!int 12: !!bool true\n13: false\n!Ref foo: !!str bar\n';
+	const options = {
+		parser: 'yaml' as const,
+		plugins: [pluginYAML],
+		yamlQuoteKeysMatching: '.*',
+		yamlQuoteValuesMatching: '.*',
+	};
+
+	const output = await format(input, options);
+
+	expect(output).toBe(
+		'!!int 12: !!bool true\n"13": "false"\n!Ref "foo": !!str "bar"\n'
+	);
+	await expect(format(output, options)).resolves.toBe(output);
+});
+
 test('restyles strings with a custom or unresolved built-in tag', async () => {
 	const input = '- !foo "bar\\nbaz"\n- !!int "bar\\nbaz"\n';
 	const options = {

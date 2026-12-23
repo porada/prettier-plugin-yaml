@@ -2,7 +2,7 @@
 
 See [`AGENTS.md`](../AGENTS.md) for project instructions.
 
-The plugin applies its options when Prettier uses the YAML parser for front matter and fenced `yaml` code blocks in Markdown or for configuration files.
+The plugin uses `yaml` to rewrite the document stream before Prettier formats it. This lets it remove unnecessary quotes by default and apply a consistent collection style when requested. Its options also apply when Prettier uses the YAML parser for front matter and fenced `yaml` code blocks in Markdown or for configuration files.
 
 With `embeddedLanguageFormatting: 'auto'`, Prettier’s YAML printer tries to format `.lintstagedrc`, `.prettierrc`, and `.stylelintrc` as JSON. This can turn the plain string `0X1F` into a number or rewrite `1e0` as `1`. When the plugin applies its YAML options, it keeps the file in YAML if the output meets any of these conditions.
 
@@ -107,11 +107,11 @@ In scalar content, YAML allows a raw `U+FEFF` only inside quotes. `U+FFFE` and `
 
 For string keys and values that contain none of these three characters, the plugin requests double quotes if a line feed (`\n`) in the parsed value immediately precedes or follows a whitespace character. Here, whitespace means any character JavaScript’s `trim()` removes except an ASCII space, a tab (`\t`), or another line feed. Outside flow collections, the plugin keeps the source style of block scalars and honors `yamlBlockStyle` for values. Options that request double quotes take precedence.
 
-A match by `yamlQuoteKeysMatching` or `yamlQuoteValuesMatching` requests double quotes on one line. A matched string that must be quoted anyway stays quoted and keeps its value. Its quote style and escapes can change. The `PluginOptions` JSDoc and README intentionally omit a separate note about required quotes because both options already promise to quote matching strings.
+When `yamlQuoteKeysMatching` or `yamlQuoteValuesMatching` matches a string, the plugin requests double quotes on one line. This can change the quote style and escapes even when the string already requires quotes.
 
 When `yaml` would otherwise choose single quotes under `singleQuote: true`, Prettier keeps the matched form double-quoted if it contains an escape other than `\"`. A tab can become `\t` or a physical line break can become `\n` without changing the string.
 
-An explicitly tagged scalar follows string rules whenever `yaml` resolves it to a JavaScript string, including custom tags and unresolved built-in tags. Quoting options leave explicitly tagged non-strings in their resolved type. The plugin uses the string writer for custom-tagged strings and unresolved `!!int` and `!!float` strings.
+An explicitly tagged scalar follows string rules whenever `yaml` resolves it to a JavaScript string. The plugin uses the string writer for custom-tagged strings and unresolved `!!int` and `!!float` strings. Quoting options skip explicitly tagged non-strings. Their tag writers determine the spelling.
 
 Prettier 3.8.x can trim significant trailing whitespace from plain scalars. When the plugin removes the quotes around `"true\u00A0"`, Prettier drops the no-break space and turns the string into the boolean `true`. If the whole scalar disappears, the result can be invalid YAML. For example, `["\u2028", 1]` becomes `[, 1]`.
 
@@ -125,7 +125,9 @@ When `yaml` can’t honor a request for plain style, it chooses quotes or a bloc
 
 The plugin writes numbers from their source text. Writing the parsed JavaScript number can round a large integer or lose precision in a decimal.
 
-For every string key spelled `<<`, the plugin requests plain style if the key was plain and quotes otherwise, regardless of tag or key quoting options. Untagged keys and keys with tags outside the `tag:yaml.org,2002:` namespace keep that distinction. Quoting a plain key in either case disables the merge for consumers that honor it, even in YAML 1.2. In YAML 1.1, `yaml` applies a merge when a plain `<<` key resolves to the string `<<` or the merge symbol. An untagged plain `<<` resolves to the merge symbol in YAML 1.1 and to a string in the default YAML 1.2 schema. An explicit `!!merge` keeps its merge interpretation in either schema and can print as plain `<<` even when quoted in the source.
+Key quoting options never add quotes to an untagged `<<` key. In plain style, this key resolves to the merge symbol in YAML 1.1 and to a string in the default YAML 1.2 schema. Quoting it would disable the merge for consumers that honor it, even in YAML 1.2.
+
+For every string key spelled `<<`, the plugin requests plain style if the key was plain and quotes otherwise, regardless of tag or key quoting options. Untagged keys and keys with tags outside the `tag:yaml.org,2002:` namespace keep that distinction. In YAML 1.1, `yaml` applies a merge when a plain `<<` key resolves to the string `<<` or the merge symbol. An explicit `!!merge` keeps its merge interpretation in either schema and can print as plain `<<` even when quoted in the source.
 
 For `<<` keys with any other `tag:yaml.org,2002:` tag, the output is unspecified. The tag’s writer decides the spelling. The plugin substitutes the string writer for unresolved numeric and timestamp strings. In YAML 1.1, the stock `!!str` writer quotes a plain `!!str <<` key.
 

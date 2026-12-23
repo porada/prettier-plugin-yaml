@@ -108,7 +108,7 @@ export const options = {
 	yamlQuoteKeys: {
 		category: 'YAML',
 		description:
-			'Quote all scalar mapping keys. Removes unnecessary quotes when disabled.',
+			'Quote scalar mapping keys. Removes unnecessary quotes when disabled.',
 		type: 'boolean',
 		default: false,
 	},

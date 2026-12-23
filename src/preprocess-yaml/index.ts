@@ -169,8 +169,8 @@ export default function preprocessYAML(
 		singleQuote,
 		yamlBlockStyle,
 		yamlCollectionStyle,
-		yamlQuoteKeys,
-		yamlQuoteValues,
+		yamlQuoteKeys = false,
+		yamlQuoteValues = false,
 	} = options;
 
 	const { BLOCK_FOLDED, BLOCK_LITERAL, PLAIN, QUOTE_DOUBLE, QUOTE_SINGLE } =
@@ -215,8 +215,7 @@ export default function preprocessYAML(
 			if (
 				pair.value !== null ||
 				!valuePattern?.test('null') ||
-				(isMap(collection) &&
-					collection.tag === 'tag:yaml.org,2002:set')
+				isYAMLSet(collection)
 			) {
 				return;
 			}
@@ -235,7 +234,8 @@ export default function preprocessYAML(
 		Scalar(key, node, path) {
 			const { type, value } = node;
 			const isBlock = type === BLOCK_FOLDED || type === BLOCK_LITERAL;
-			const multiline = typeof value === 'string' && value.includes('\n');
+			const isString = typeof value === 'string';
+			const multiline = isString && value.includes('\n');
 
 			// Root blocks can contain tagged data such as `!!binary`. Inside
 			// collections, Prettier can trim trailing whitespace or treat the
@@ -244,52 +244,39 @@ export default function preprocessYAML(
 				key === null
 					? isBlock ||
 						multiline ||
-						(typeof value === 'string' &&
-							/^(?:---|\.\.\.)/u.test(value))
+						(isString && /^(?:---|\.\.\.)/u.test(value))
 					: (isBlock || multiline) &&
-						typeof value === 'string' &&
+						isString &&
 						/(?:^|\n)\n$|[\t ]\n?$/u.test(value);
-
-			// Match and quote numbers and timestamps by their source text to
-			// preserve numeric precision and avoid local time zone conversions.
-			const stringValue =
-				(typeof value === 'number' || value instanceof Date) &&
-				node.source !== undefined
-					? node.source
-					: String(value);
 
 			const isKey = key === 'key';
 			const pattern = isKey ? keyPattern : valuePattern;
-			const quote =
-				pattern?.test(stringValue) === true ||
-				(isKey
-					? yamlQuoteKeys
-					: typeof value === 'string' && yamlQuoteValues);
 
-			if (typeof value !== 'string') {
-				if (!quote || node.tag) {
-					return;
-				}
-
-				// Quoting the symbol for a YAML 1.1 merge key would turn `<<`
-				// into an ordinary string key.
-				if (typeof value === 'symbol') {
-					return;
-				}
-
-				const collection = path.at(-2);
-
-				// `yaml` can write a `!!set` only if all its values are `null`.
+			if (!isString) {
+				// Quoting an untagged YAML 1.1 merge key would turn the merge
+				// symbol into a string. A `!!set` requires null values even
+				// when the pattern matches `null`.
 				if (
-					!isKey &&
-					isMap(collection) &&
-					collection.tag === 'tag:yaml.org,2002:set'
+					node.tag !== undefined ||
+					typeof value === 'symbol' ||
+					(!isKey && isYAMLSet(path.at(-2)))
 				) {
 					return;
 				}
 
-				node.value = stringValue;
-				node.type = QUOTE_DOUBLE;
+				// Use the source spelling to preserve numeric precision and
+				// avoid local time zone conversions for timestamps.
+				const stringValue =
+					(typeof value === 'number' || value instanceof Date) &&
+					node.source !== undefined
+						? node.source
+						: String(value);
+
+				if ((isKey && yamlQuoteKeys) || pattern?.test(stringValue)) {
+					node.value = stringValue;
+					node.type = QUOTE_DOUBLE;
+				}
+
 				return;
 			}
 
@@ -301,7 +288,10 @@ export default function preprocessYAML(
 				return;
 			}
 
-			if (quote) {
+			if (
+				(isKey ? yamlQuoteKeys : yamlQuoteValues) ||
+				pattern?.test(value)
+			) {
 				node.type = QUOTE_DOUBLE;
 				return;
 			}
@@ -425,6 +415,13 @@ export default function preprocessYAML(
 	}
 
 	return output;
+}
+
+/**
+ * Identifies mappings whose members must have null values.
+ */
+function isYAMLSet(node: unknown): boolean {
+	return isMap(node) && node.tag === 'tag:yaml.org,2002:set';
 }
 
 /**
