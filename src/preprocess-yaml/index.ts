@@ -11,9 +11,11 @@ import type { PluginOptions, PreprocessState } from '../types/index.d.ts';
 import { utils } from 'prettier/doc';
 import { printers as prettierPrinters } from 'prettier/plugins/yaml';
 import {
+	isAlias,
 	isCollection,
 	isMap,
 	isPair,
+	isScalar,
 	isSeq,
 	parseAllDocuments,
 	parseDocument,
@@ -45,8 +47,7 @@ const QUOTED_ONLY_CHARACTERS = /[\uFEFF\uFFFE\uFFFF]/;
 
 // Read every scalar as a string with the failsafe schema. The `yaml` writer
 // already quotes strings that would otherwise resolve to a different type.
-// Allow duplicate keys because the placeholder can match the key under test.
-const READ_BACK_OPTIONS = { schema: 'failsafe', uniqueKeys: false } as const;
+const READ_BACK_OPTIONS = { schema: 'failsafe' } as const;
 
 const STABLE_JSON_DECIMAL = /^-?(?:0|[1-9]\d*)(?:\.\d*[1-9])?$/;
 
@@ -218,7 +219,7 @@ export default function preprocessYAML(
 		}
 	}
 
-	const quoteNull = valuePattern?.test('null');
+	const quoteNull = valuePattern?.test('null') ?? false;
 	let hasFlowPairs = false;
 	let needsBoundary = false;
 
@@ -233,7 +234,29 @@ export default function preprocessYAML(
 	}
 
 	const scalarVisitor: Parameters<typeof visit>[1] = {
-		Pair(_key, pair, path) {
+		Map(key, node) {
+			const firstKey = node.items[0]?.key;
+
+			// When a block mapping is a value, an empty first key’s anchor or
+			// tag can attach to the entire mapping. In a `!!set`, the `?`
+			// marker makes the key explicit.
+			if (
+				key !== 'value' ||
+				node.flow === true ||
+				!isEmptyScalar(firstKey) ||
+				(firstKey.anchor === undefined && firstKey.tag === undefined) ||
+				isYAMLSet(node)
+			) {
+				return;
+			}
+
+			if (firstKey.value === null) {
+				firstKey.source = 'null';
+			} else {
+				firstKey.type = QUOTE_DOUBLE;
+			}
+		},
+		Pair(index, pair, path) {
 			const collection = path.at(-1);
 
 			// In `!!pairs` and `!!omap`, pairs sit directly in a sequence.
@@ -241,11 +264,14 @@ export default function preprocessYAML(
 				hasFlowPairs = true;
 			}
 
-			if (pair.value !== null || isYAMLSet(collection)) {
+			const key = pair.key as Node;
+			const aliasKey = isAlias(key);
+			const emptyAliasValue = aliasKey && isEmptyScalar(pair.value);
+			const omitted = pair.value === null;
+
+			if ((!omitted && !emptyAliasValue) || isYAMLSet(collection)) {
 				return;
 			}
-
-			const key = pair.key as Node;
 
 			// An omitted value needs a node for quoting. When the key’s comment
 			// forces block style, writing the value also keeps Prettier from
@@ -253,18 +279,37 @@ export default function preprocessYAML(
 			const needsValue =
 				yamlCollectionStyle === 'flow' && key.comment?.includes('\n');
 
-			if (!quoteNull && !needsValue) {
+			if (omitted && (quoteNull || needsValue)) {
+				const value = new Scalar(null);
+
+				// Keep a comment after the key on the value’s line, where
+				// `yaml` places it for a written empty value. Otherwise, the
+				// comment can move before the value on the next pass.
+				value.comment = key.comment;
+				key.comment = undefined;
+				pair.value = value;
 				return;
 			}
 
-			const value = new Scalar(null);
+			// In block mappings, `yaml` uses `?` for alias keys and bare keys
+			// with trailing comments. If the value has no text, the next empty
+			// key’s colon can merge the two entries.
+			if (
+				(aliasKey || key.comment) &&
+				isMap(collection) &&
+				!collection.flow &&
+				typeof index === 'number'
+			) {
+				const nextKey = collection.items[index + 1]?.key;
 
-			// Keep a comment after the key on the value’s line, where `yaml`
-			// places it for a written empty value. Otherwise, the comment can
-			// move before the value on the next pass.
-			value.comment = key.comment;
-			key.comment = undefined;
-			pair.value = value;
+				if (
+					isEmptyScalar(nextKey) &&
+					nextKey.anchor === undefined &&
+					nextKey.tag === undefined
+				) {
+					nextKey.source = 'null';
+				}
+			}
 		},
 		Scalar(key, node, path) {
 			const { type, value } = node;
@@ -516,6 +561,17 @@ function setCollectionStyle(
 }
 
 /**
+ * Identifies scalars the writer can emit without any text.
+ */
+function isEmptyScalar(node: unknown): node is Scalar {
+	return (
+		isScalar(node) &&
+		((node.value === null && node.source === '') ||
+			(node.value instanceof Uint8Array && node.value.length === 0))
+	);
+}
+
+/**
  * Identifies mappings whose members must have null values.
  */
 function isYAMLSet(node: unknown): boolean {
@@ -658,12 +714,8 @@ function readsBack(
 	const expectedValues =
 		indent && implicitKey ? [item.value, '_'] : [item.value];
 
-	// Preserve the document start marker so the parser knows whether a leading
-	// byte order mark belongs to the scalar.
-	let prefix = doc.directives!.docStart ? '---\n' : '';
-
 	if (!indent) {
-		source = prefix + text;
+		source = text;
 
 		// A comment on the block header makes `yaml` insert a blank line before
 		// the document comment. A `|+` or `>+` block keeps that line.
@@ -673,18 +725,13 @@ function readsBack(
 	} else if (inFlow) {
 		source = implicitKey ? `{ ${text}: _ }` : `[ ${text} ]`;
 	} else {
+		let prefix = '';
+
 		// Put the text in a mapping indented one step less than the text,
 		// matching where `yaml` writes it.
 		if (indent.length > 2) {
 			prefix = `_:\n${' '.repeat(indent.length - 2)}`;
 			expectedValues.unshift('_');
-		} else if (
-			implicitKey &&
-			!(isMap(doc.contents) && doc.contents.items[0]?.key === item)
-		) {
-			// Only the first key of a top-level mapping can start the document.
-			prefix = '_: _\n';
-			expectedValues.unshift('_', '_');
 		}
 
 		source = implicitKey ? `${prefix}${text}: _` : `${prefix}_: ${text}`;

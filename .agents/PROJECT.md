@@ -27,6 +27,8 @@ Use the [library comparisons](../AGENTS.md#review-formatting-behavior) to identi
 
 The plugin doesn’t support sequences or mappings as keys. A string inside such a key can gain a line break on each pass. When the key is a multi-line flow mapping, Prettier can drop the `?` marker and produce invalid YAML.
 
+When an empty key has a block mapping or sequence as its value, Prettier can put the first entry on the same line as the outer colon. The result, such as `: foo: bar` or `: - foo`, is invalid YAML.
+
 In a `!!set`, `yamlQuoteValuesMatching` skips the required null value of each member, whether written or omitted. Empty mappings and sequences keep their `{}` and `[]` delimiters even in block style.
 
 With `yamlCollectionStyle: 'flow'`, the plugin makes an exception when `yaml` attaches a trailing comment to a sequence item, mapping key, or mapping value. All enclosing collections use block style. Prettier can otherwise move the comment or print a comma directly before `#`, which prevents `yaml` from parsing the output. For consistency, the plugin also applies block style to the commented collection itself, regardless of its original style. Other collections still use flow style.
@@ -96,6 +98,8 @@ In block mappings and single pairs inside flow sequences, `yaml` requires the co
 
 When `yaml` writes an explicit key, Prettier can drop the `?` marker, leaving an implicit key that exceeds the limit and fails to parse on the next pass. This can happen with tags, anchors, non-string keys, quoted multi-line keys whose line breaks become escapes, or a long key followed by a newly written `null` value.
 
+When a key over the limit has an omitted or empty value and the next key is empty, the entries can merge before Prettier runs. In block style, `yaml` writes `?` before the long key. The next entry’s colon can then make that entry part of the long key’s value.
+
 In flow-style `!!pairs` and `!!omap` sequences, quoting a key, adding a missing value, or rewriting a braced or explicit pair can push it past that limit. The plugin then discards its own edits to the entire stream and passes the input it received after any earlier preprocessing to Prettier. It warns once and includes the file path when available. Each fenced YAML block is a separate stream.
 
 Prettier can drop an empty value’s colon or a tag or anchor inside braces. If the keys then fit, the next pass can apply the plugin’s options.
@@ -126,7 +130,7 @@ Default quote removal requests plain style. `yamlBlockStyle` requests folded or 
 
 If a string key or value contains `U+FEFF`, `U+FFFE`, or `U+FFFF`, the plugin never changes it to plain or block style. Even with `singleQuote: true`, it requests double quotes for a block scalar in a collection written in flow style and for a plain or single-quoted scalar whose parsed value contains a line break. Otherwise, it keeps the source style, so a plain scalar that spans several lines but folds to one stays plain. Options that request double quotes still apply. The final quote style can change when `yaml` or Prettier prints the string.
 
-In scalar content, YAML allows a raw `U+FEFF` only inside quotes. `U+FFFE` and `U+FFFF` fall outside YAML’s printable character set. Writing either character unescaped, even inside quotes, is a fault in `yaml`.
+In scalar content, YAML allows a raw `U+FEFF` only inside quotes. Converting a flow mapping to block style can put an unquoted key’s leading `U+FEFF` at the start of the document. The parser then treats it as a byte order mark and drops it from the key. `U+FFFE` and `U+FFFF` fall outside YAML’s printable character set. Writing either character unescaped, even inside quotes, is a fault in `yaml`.
 
 For string keys and values that contain none of these three characters, the plugin requests double quotes if a line feed (`\n`) in the parsed value immediately precedes or follows a whitespace character. Here, whitespace means any character JavaScript’s `trim()` removes except an ASCII space, a tab (`\t`), or another line feed. Outside flow collections, the plugin keeps the source style of block scalars and honors `yamlBlockStyle` for values. Options that request double quotes take precedence.
 
@@ -149,6 +153,12 @@ When a new style assigned to a string node fails to parse as the same string in 
 When `yaml` can’t honor a request for plain style, it chooses quotes or a block. If the writer falls back to a block for a multi-line value or explicit key, it uses `yamlBlockStyle`, or literal by default. When the node retains its source block style, the plugin passes any `yamlBlockStyle` setting to `yaml` as `blockQuote` without a read-back check. With or without that setting, `yaml` decides whether to write a block and quotes strings that end in a line break followed by spaces or tabs.
 
 ## Scalar Spelling
+
+When a block mapping is the value of a mapping entry, an anchor or tag on its empty first key can attach to the entire mapping. The plugin writes `null` if the key resolves to null and quotes the key if it resolves to an empty binary value. Key quoting options can still convert an untagged null key to the string `"null"`. In a `!!set`, the `?` marker already keeps the anchor or tag on the key.
+
+In a block mapping, `yaml` writes `?` before alias keys and bare keys with a trailing comment. When the value has no text, a colon on the next line can make the following entry part of that value. To keep the entries separate, the plugin writes the next empty key as `null` unless an anchor or tag already precedes the colon.
+
+For alias keys, the plugin checks the value before applying quoting options. It still writes the next empty key as `null` when the alias’s empty binary value has quotes or block style, or when `yamlQuoteValuesMatching` turns an empty value into `"null"`.
 
 The plugin writes numbers from their source text. Writing the parsed JavaScript number can round a large integer or lose precision in a decimal.
 

@@ -546,54 +546,373 @@ test('supports `yamlQuoteKeysMatching`', async () => {
 	).resolves.toBe(outputs.yamlQuoteKeys);
 });
 
+test('supports `yamlQuoteValues`', async () => {
+	const options = {
+		default: {
+			parser: 'yaml' as const,
+			plugins: [pluginYAML],
+			yamlQuoteValues: true,
+		},
+		singleQuote: {
+			parser: 'yaml' as const,
+			plugins: [pluginYAML],
+			singleQuote: true,
+			yamlQuoteValues: true,
+		},
+		singleQuoteAndYamlQuoteKeys: {
+			parser: 'yaml' as const,
+			plugins: [pluginYAML],
+			singleQuote: true,
+			yamlQuoteKeys: true,
+			yamlQuoteValues: true,
+		},
+		yamlCollectionStyle: {
+			parser: 'yaml' as const,
+			plugins: [pluginYAML],
+			yamlCollectionStyle: 'flow' as const,
+			yamlQuoteValues: true,
+		},
+	};
+
+	const outputs = {
+		default: await format(TEST_YAML, options.default),
+		singleQuote: await format(TEST_YAML, options.singleQuote),
+		singleQuoteAndYamlQuoteKeys: await format(
+			TEST_YAML,
+			options.singleQuoteAndYamlQuoteKeys
+		),
+		yamlCollectionStyle: await format(
+			TEST_YAML,
+			options.yamlCollectionStyle
+		),
+	};
+
+	expect(outputs).toMatchSnapshot();
+	await expect(format(outputs.default, options.default)).resolves.toBe(
+		outputs.default
+	);
+	await expect(
+		format(outputs.singleQuote, options.singleQuote)
+	).resolves.toBe(outputs.singleQuote);
+	await expect(
+		format(
+			outputs.singleQuoteAndYamlQuoteKeys,
+			options.singleQuoteAndYamlQuoteKeys
+		)
+	).resolves.toBe(outputs.singleQuoteAndYamlQuoteKeys);
+	await expect(
+		format(outputs.yamlCollectionStyle, options.yamlCollectionStyle)
+	).resolves.toBe(outputs.yamlCollectionStyle);
+});
+
+test('supports `yamlQuoteValuesMatching`', async () => {
+	const options = {
+		numeric: {
+			parser: 'yaml' as const,
+			plugins: [pluginYAML],
+			yamlQuoteValuesMatching: '^\\d+(:\\d+)?$',
+		},
+		whitespaceOrSlash: {
+			parser: 'yaml' as const,
+			plugins: [pluginYAML],
+			yamlQuoteValuesMatching: '[\\s/]',
+		},
+		yamlQuoteValues: {
+			parser: 'yaml' as const,
+			plugins: [pluginYAML],
+			yamlQuoteValues: true,
+			yamlQuoteValuesMatching: '^(\\d+|true|false|null)$',
+		},
+	};
+
+	const outputs = {
+		numeric: await format(TEST_YAML, options.numeric),
+		whitespaceOrSlash: await format(TEST_YAML, options.whitespaceOrSlash),
+		yamlQuoteValues: await format(TEST_YAML, options.yamlQuoteValues),
+	};
+
+	expect(outputs).toMatchSnapshot();
+	await expect(format(outputs.numeric, options.numeric)).resolves.toBe(
+		outputs.numeric
+	);
+	await expect(
+		format(outputs.whitespaceOrSlash, options.whitespaceOrSlash)
+	).resolves.toBe(outputs.whitespaceOrSlash);
+	await expect(
+		format(outputs.yamlQuoteValues, options.yamlQuoteValues)
+	).resolves.toBe(outputs.yamlQuoteValues);
+});
+
 test.each([
 	{
-		input: 'foo: # Empty\nbar:\n  -\n  - baz\n',
-		output: 'foo: # Empty\nbar: [null, baz]\n',
+		context: 'an explicit key’s anchor and a hexadecimal value in YAML 1.1',
+		input: '%YAML 1.1\n---\nfoo:\n  ? &bar\n  : 0x0F\nqux: *bar\n',
+		output: '%YAML 1.1\n---\nfoo:\n  &bar null: 0x0F\nqux: *bar\n',
+		style: undefined,
 	},
 	{
-		input: 'foo:\n  - bar # First\n  - baz\nqux:\n  - foo\n  - bar\n',
-		output: 'foo:\n  - bar # First\n  - baz\nqux: [foo, bar]\n',
+		context: 'an empty key’s anchor',
+		input: 'foo: { &bar : baz }\nqux: *bar\n',
+		output: 'foo:\n  &bar null: baz\nqux: *bar\n',
+		style: 'block',
 	},
 	{
-		input: 'foo:\n  bar: baz\n  # Last\nqux:\n  - foo\n',
-		output: 'foo:\n  bar: baz\n  # Last\nqux: [foo]\n',
+		context: 'an empty key’s tag',
+		input: 'foo: { !!null : bar }\n',
+		output: 'foo:\n  !!null null: bar\n',
+		style: 'block',
 	},
 	{
-		input: '{ foo: bar, # First\n baz: qux }\n',
-		output: 'foo: bar # First\nbaz: qux\n',
+		context: 'an empty `!!binary` key and its alias in YAML 1.1',
+		input: '%YAML 1.1\n---\nfoo: { &bar !!binary : baz }\nqux: *bar\n',
+		output: '%YAML 1.1\n---\nfoo:\n  &bar !!binary "": baz\nqux: *bar\n',
+		style: 'block',
 	},
 	{
-		input: 'foo: [bar, baz] # Items\n',
-		output: 'foo:\n  - bar\n  - baz\n  # Items\n',
+		context: 'an empty `!!binary` key beside a trailing comment',
+		input: 'foo: { !!binary : bar } # Comment\n',
+		output: 'foo:\n  !!binary "": bar\n  # Comment\n',
+		style: 'flow',
+	},
+	{
+		context: 'a non-empty `!!binary` key',
+		input: 'foo: { !!binary Zm9v: bar }\n',
+		output: 'foo:\n  !!binary Zm9v: bar\n',
+		style: 'block',
+	},
+	{
+		context: 'an anchor beside a trailing comment',
+		input: 'foo: { &bar : baz } # Comment\nqux: *bar\n',
+		output: 'foo:\n  &bar null: baz\n  # Comment\nqux: *bar\n',
+		style: 'flow',
+	},
+	{
+		context: 'an empty key in flow style',
+		input: 'foo: { &bar : baz }\nqux: *bar\n',
+		output: '{ foo: { &bar : baz }, qux: *bar }\n',
+		style: 'flow',
+	},
+	{
+		context: 'an anchored `~` key',
+		input: 'foo: { &bar ~: baz }\n',
+		output: 'foo:\n  &bar ~: baz\n',
+		style: 'block',
+	},
+	{
+		context: 'an empty key at the root',
+		input: '{ &foo : bar, baz: *foo }\n',
+		output: '&foo : bar\nbaz: *foo\n',
+		style: 'block',
+	},
+	{
+		context: 'an empty key in a sequence item',
+		input: '- { &foo : bar }\n- *foo\n',
+		output: '- &foo : bar\n- *foo\n',
+		style: 'block',
+	},
+	{
+		context: 'an empty key after another entry',
+		input: 'foo: { bar: baz, &qux : quux }\n',
+		output: 'foo:\n  bar: baz\n  &qux : quux\n',
+		style: 'block',
+	},
+	{
+		context: 'an empty key in `!!pairs`',
+		input: '!!pairs [ &foo : bar ]\n',
+		output: '!!pairs\n- &foo : bar\n',
+		style: 'block',
+	},
+	{
+		context: 'an empty key after a bare key with a comment',
+		input: '{ foo, # Comment\n  : bar }\n',
+		output: '? foo # Comment\nnull: bar\n',
+		style: 'block',
+	},
+	{
+		context: 'an empty key in a nested mapping forced into block style',
+		input: 'foo: { bar: 1, baz, # Comment\n  : qux }\n',
+		output: 'foo:\n  bar: 1\n  ? baz # Comment\n  null: qux\n',
+		style: 'flow',
+	},
+	{
+		context: 'an empty key in a separate `!!pairs` item',
+		input: '!!pairs [ ? foo, # Comment\n  : bar ]\n',
+		output: '!!pairs\n- ? foo # Comment\n- : bar\n',
+		style: 'block',
+	},
+	{
+		context: 'an empty key after a bare alias',
+		input: '{ foo: &bar baz, *bar , : qux }\n',
+		output: 'foo: &bar baz\n*bar :\nnull: qux\n',
+		style: 'block',
+	},
+	{
+		context: 'an empty key after an alias with an empty value',
+		input: '{ foo: &bar baz, *bar : , : qux }\n',
+		output: 'foo: &bar baz\n*bar :\nnull: qux\n',
+		style: 'block',
+	},
+	{
+		context: 'an empty key after an alias with an empty `!!null` value',
+		input: 'foo: { bar: &baz qux, *baz : !!null , : 1 } # Comment\n',
+		output: 'foo:\n  bar: &baz qux\n  *baz : !!null\n  null: 1\n  # Comment\n',
+		style: 'flow',
+	},
+	{
+		context: 'an empty key after an alias with an empty `!!binary` value',
+		input: '{ foo: &bar baz, *bar : !!binary , : qux }\n',
+		output: 'foo: &bar baz\n*bar : !!binary\nnull: qux\n',
+		style: 'block',
+	},
+	{
+		context:
+			'an empty key after an alias with a quoted empty `!!binary` value',
+		input: '{ foo: &bar baz, *bar : !!binary "", : qux }\n',
+		output: 'foo: &bar baz\n*bar : !!binary ""\nnull: qux\n',
+		style: 'block',
+	},
+	{
+		context: 'an empty key after an alias with an anchored empty value',
+		input: '{ foo: &bar baz, *bar : &qux , : 1 }\n',
+		output: 'foo: &bar baz\n*bar : &qux\nnull: 1\n',
+		style: 'block',
+	},
+	{
+		context: 'an empty key after an alias with an empty string value',
+		input: '{ foo: &bar baz, *bar : "", : qux }\n',
+		output: 'foo: &bar baz\n*bar : ""\n: qux\n',
+		style: 'block',
+	},
+	{
+		context: 'an empty key after a bare key in flow style',
+		input: '{ foo, # Comment\n  : bar }\n',
+		output: '{\n  foo, # Comment\n  : bar,\n}\n',
+		style: undefined,
+	},
+	{
+		context: 'a `~` key after a bare key with a comment',
+		input: '{ foo, # Comment\n  ~: bar }\n',
+		output: '? foo # Comment\n~: bar\n',
+		style: 'block',
+	},
+	{
+		context: 'an empty key after a bare key without a comment',
+		input: '{ foo, : bar }\n',
+		output: 'foo: null\n: bar\n',
+		style: 'block',
+	},
+	{
+		context: 'an anchored empty key after a bare key with a comment',
+		input: '{ foo, # Comment\n  &bar : baz }\n',
+		output: '? foo # Comment\n&bar : baz\n',
+		style: 'block',
+	},
+	{
+		context: 'a tagged empty key after a bare key with a comment',
+		input: '{ foo, # Comment\n  !!null : bar }\n',
+		output: '? foo # Comment\n!!null : bar\n',
+		style: 'block',
+	},
+	{
+		context: 'an empty string key after a bare key with a comment',
+		input: '{ foo, # Comment\n  "": bar }\n',
+		output: '? foo # Comment\n"": bar\n',
+		style: 'block',
+	},
+	{
+		context: 'an empty key without an anchor or tag',
+		input: 'foo: { : bar }\n',
+		output: 'foo:\n  : bar\n',
+		style: 'block',
+	},
+] as const)(
+	'preserves $context',
+	async ({ input, output: expectedOutput, style }) => {
+		const options = {
+			parser: 'yaml',
+			plugins: [pluginYAML],
+			yamlCollectionStyle: style,
+		};
+
+		const output = await format(input, options);
+
+		expect(output).toBe(expectedOutput);
+		await expect(format(output, options)).resolves.toBe(output);
+		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
+	}
+);
+
+test('quotes numeric and string members of a `!!set` with `yamlQuoteKeys`', async () => {
+	const options = {
+		parser: 'yaml',
+		plugins: [pluginYAML],
+		yamlQuoteKeys: true,
+	};
+	const output = await format('!!set {1, foo}\n', options);
+
+	expect(output).toBe('!!set { "1", "foo" }\n');
+	await expect(format(output, options)).resolves.toBe(output);
+});
+
+test('keeps anchored mapping values, set members, and sequence items empty', async () => {
+	const mapping = 'foo: &bar\n';
+	const set = 'foo: !!set\n  ? &bar\n  ? baz\nqux: *bar\n';
+	const sequence = '[&foo , bar]\n';
+	const options = { parser: 'yaml', plugins: [pluginYAML] };
+
+	await expect(format(mapping, options)).resolves.toBe(mapping);
+	await expect(format(set, options)).resolves.toBe(set);
+	await expect(format(sequence, options)).resolves.toBe(sequence);
+});
+
+test.each([
+	{
+		input: 'foo: # Comment\nbar:\n  -\n  - baz\n',
+		output: 'foo: # Comment\nbar: [null, baz]\n',
+	},
+	{
+		input: 'foo:\n  - bar # Comment\n  - baz\nqux:\n  - foo\n  - bar\n',
+		output: 'foo:\n  - bar # Comment\n  - baz\nqux: [foo, bar]\n',
+	},
+	{
+		input: 'foo:\n  bar: baz\n  # Comment\nqux:\n  - foo\n',
+		output: 'foo:\n  bar: baz\n  # Comment\nqux: [foo]\n',
+	},
+	{
+		input: '{ foo: bar, # Comment\n baz: qux }\n',
+		output: 'foo: bar # Comment\nbaz: qux\n',
+	},
+	{
+		input: 'foo: [bar, baz] # Comment\n',
+		output: 'foo:\n  - bar\n  - baz\n  # Comment\n',
 	},
 	{
 		input: 'foo:\n  ? bar # Comment\n',
 		output: 'foo:\n  ? bar # Comment\n',
 	},
 	{
-		input: '? foo # First\n# Second\n? bar\n',
-		output: 'foo:\n  null\n  # First\n  # Second\n\nbar: null\n',
+		input: '? foo # Comment 1\n# Comment 2\n? bar\n',
+		output: 'foo:\n  null\n  # Comment 1\n  # Comment 2\n\nbar: null\n',
 	},
 	{
-		input: '!!pairs\n- # First\n  # Second\n',
-		output: '!!pairs\n- : null\n    # First\n    # Second\n',
+		input: '!!pairs\n- # Comment 1\n  # Comment 2\n',
+		output: '!!pairs\n- : null\n    # Comment 1\n    # Comment 2\n',
 	},
 	{
-		input: '!!set\n? foo # First\n# Second\n? bar\n',
-		output: '!!set\n? foo\n  # First\n  # Second\n? bar\n',
+		input: '!!set\n? foo # Comment 1\n# Comment 2\n? bar\n',
+		output: '!!set\n? foo\n  # Comment 1\n  # Comment 2\n? bar\n',
 	},
 	{
-		input: '? foo # Key\n? bar\nbaz: 1 # Last\n',
-		output: '? foo # Key\nbar: null\nbaz: 1 # Last\n',
+		input: '? foo # Comment 1\n? bar\nbaz: 1 # Comment 2\n',
+		output: '? foo # Comment 1\nbar: null\nbaz: 1 # Comment 2\n',
 	},
 	{
-		input: 'foo: !!set\n  ? bar\n  # Set\n',
-		output: 'foo: !!set\n  ? bar # Set\n',
+		input: 'foo: !!set\n  ? bar\n  # Comment\n',
+		output: 'foo: !!set\n  ? bar # Comment\n',
 	},
 	{
-		input: 'foo: &bar "baz"\nqux: *bar # Alias\n',
-		output: 'foo: &bar baz\nqux: *bar # Alias\n',
+		input: 'foo: &bar "baz"\nqux: *bar # Comment\n',
+		output: 'foo: &bar baz\nqux: *bar # Comment\n',
 	},
 	{ input: '- !!null # Comment\n', output: '- !!null  # Comment\n' },
 	{
@@ -619,10 +938,10 @@ test.each([
 
 test.each([
 	{
-		input: '# Header\nfoo: bar\n',
-		output: '{\n  # Header\n  foo: bar,\n}\n',
+		input: '# Comment\nfoo: bar\n',
+		output: '{\n  # Comment\n  foo: bar,\n}\n',
 	},
-	{ input: '[foo,bar] # Root\n', output: '[foo, bar] # Root\n' },
+	{ input: '[foo,bar] # Comment\n', output: '[foo, bar] # Comment\n' },
 ])(
 	'uses flow style when comments precede entries or follow the root',
 	async ({ input, output: expectedOutput }) => {
@@ -641,7 +960,7 @@ test.each([
 );
 
 test('preserves comments on a bare key when the second pass adds `null`', async () => {
-	const input = '{ foo, # First\n  # Second\n  bar: 1 }\n';
+	const input = '{ foo, # Comment 1\n  # Comment 2\n  bar: 1 }\n';
 	const options = {
 		parser: 'yaml',
 		plugins: [pluginYAML],
@@ -651,8 +970,10 @@ test('preserves comments on a bare key when the second pass adds `null`', async 
 	const output = await format(input, options);
 	const second = await format(output, options);
 
-	expect(output).toBe('? foo # First\n# Second\nbar: 1\n');
-	expect(second).toBe('foo:\n  null\n  # First\n  # Second\n\nbar: 1\n');
+	expect(output).toBe('? foo # Comment 1\n# Comment 2\nbar: 1\n');
+	expect(second).toBe(
+		'foo:\n  null\n  # Comment 1\n  # Comment 2\n\nbar: 1\n'
+	);
 	await expect(format(second, options)).resolves.toBe(second);
 	expect(parseYAML(output)).toStrictEqual(parseYAML(input));
 	expect(parseYAML(second)).toStrictEqual(parseYAML(input));
@@ -661,7 +982,8 @@ test('preserves comments on a bare key when the second pass adds `null`', async 
 test.each(['always', 'never', 'preserve'] as const)(
 	'keeps the colon outside a bare key’s comment with `proseWrap` set to `%s`',
 	async (proseWrap) => {
-		const input = '? foo # First\n# Second\nbar:\n  - item # Comment\n';
+		const input =
+			'? foo # Comment 1\n# Comment 2\nbar:\n  - baz # Comment 3\n';
 		const options = {
 			parser: 'yaml',
 			plugins: [pluginYAML],
@@ -672,7 +994,7 @@ test.each(['always', 'never', 'preserve'] as const)(
 		const output = await format(input, options);
 
 		expect(output).toBe(
-			'foo:\n  null\n  # First\n  # Second\n\nbar:\n  - item # Comment\n'
+			'foo:\n  null\n  # Comment 1\n  # Comment 2\n\nbar:\n  - baz # Comment 3\n'
 		);
 		await expect(format(output, options)).resolves.toBe(output);
 		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
@@ -681,12 +1003,12 @@ test.each(['always', 'never', 'preserve'] as const)(
 
 test.each([
 	{
-		input: '? foo # Key\n? bar\n',
-		output: 'foo: "null" # Key\nbar: "null"\n',
+		input: '? foo # Comment\n? bar\n',
+		output: 'foo: "null" # Comment\nbar: "null"\n',
 	},
 	{
-		input: '!!set\n? foo # Key\n? bar\n',
-		output: '!!set\n? foo # Key\n? bar\n',
+		input: '!!set\n? foo # Comment\n? bar\n',
+		output: '!!set\n? foo # Comment\n? bar\n',
 	},
 ])(
 	'uses block style for commented keys and quotes `null` only outside `!!set`',
@@ -706,7 +1028,7 @@ test.each([
 );
 
 test('applies `yamlBlockStyle` when a trailing comment prevents flow style', async () => {
-	const input = 'foo: "bar\\nbaz"\nqux: # Empty\n';
+	const input = 'foo: "bar\\nbaz"\nqux: # Comment\n';
 	const options = {
 		parser: 'yaml',
 		plugins: [pluginYAML],
@@ -716,7 +1038,7 @@ test('applies `yamlBlockStyle` when a trailing comment prevents flow style', asy
 
 	const output = await format(input, options);
 
-	expect(output).toBe('foo: |-\n  bar\n  baz\nqux: # Empty\n');
+	expect(output).toBe('foo: |-\n  bar\n  baz\nqux: # Comment\n');
 	await expect(format(output, options)).resolves.toBe(output);
 	expect(parseYAML(output)).toStrictEqual(parseYAML(input));
 });
@@ -930,6 +1252,22 @@ test('fills in omitted values with `"null"` after unquoting a long key', async (
 	await expect(format(output, options)).resolves.toBe(output);
 });
 
+test('keeps the anchor when quoting an alias key’s empty value', async () => {
+	const input = 'foo: &bar baz\n*bar : &qux\n: 1\nquux: *qux\n';
+	const options = {
+		parser: 'yaml',
+		plugins: [pluginYAML],
+		yamlQuoteValuesMatching: '^null$',
+	};
+
+	const output = await format(input, options);
+
+	expect(output).toBe(
+		'foo: &bar baz\n*bar : &qux "null"\nnull: 1\nquux: *qux\n'
+	);
+	await expect(format(output, options)).resolves.toBe(output);
+});
+
 test('uses `"null"` for the omitted value of an empty mapping entry', async () => {
 	const options = {
 		parser: 'yaml',
@@ -972,103 +1310,6 @@ test('preserves a YAML 1.1 timestamp key when quoting its omitted value', async 
 		'%YAML 1.1\n---\n!!pairs [!!timestamp 2000-01-01: "null"]\n'
 	);
 	await expect(format(output, options)).resolves.toBe(output);
-});
-
-test('supports `yamlQuoteValues`', async () => {
-	const options = {
-		default: {
-			parser: 'yaml' as const,
-			plugins: [pluginYAML],
-			yamlQuoteValues: true,
-		},
-		singleQuote: {
-			parser: 'yaml' as const,
-			plugins: [pluginYAML],
-			singleQuote: true,
-			yamlQuoteValues: true,
-		},
-		singleQuoteAndYamlQuoteKeys: {
-			parser: 'yaml' as const,
-			plugins: [pluginYAML],
-			singleQuote: true,
-			yamlQuoteKeys: true,
-			yamlQuoteValues: true,
-		},
-		yamlCollectionStyle: {
-			parser: 'yaml' as const,
-			plugins: [pluginYAML],
-			yamlCollectionStyle: 'flow' as const,
-			yamlQuoteValues: true,
-		},
-	};
-
-	const outputs = {
-		default: await format(TEST_YAML, options.default),
-		singleQuote: await format(TEST_YAML, options.singleQuote),
-		singleQuoteAndYamlQuoteKeys: await format(
-			TEST_YAML,
-			options.singleQuoteAndYamlQuoteKeys
-		),
-		yamlCollectionStyle: await format(
-			TEST_YAML,
-			options.yamlCollectionStyle
-		),
-	};
-
-	expect(outputs).toMatchSnapshot();
-	await expect(format(outputs.default, options.default)).resolves.toBe(
-		outputs.default
-	);
-	await expect(
-		format(outputs.singleQuote, options.singleQuote)
-	).resolves.toBe(outputs.singleQuote);
-	await expect(
-		format(
-			outputs.singleQuoteAndYamlQuoteKeys,
-			options.singleQuoteAndYamlQuoteKeys
-		)
-	).resolves.toBe(outputs.singleQuoteAndYamlQuoteKeys);
-	await expect(
-		format(outputs.yamlCollectionStyle, options.yamlCollectionStyle)
-	).resolves.toBe(outputs.yamlCollectionStyle);
-});
-
-test('supports `yamlQuoteValuesMatching`', async () => {
-	const options = {
-		numeric: {
-			parser: 'yaml' as const,
-			plugins: [pluginYAML],
-			yamlQuoteValuesMatching: '^\\d+(:\\d+)?$',
-		},
-		whitespaceOrSlash: {
-			parser: 'yaml' as const,
-			plugins: [pluginYAML],
-			yamlQuoteValuesMatching: '[\\s/]',
-		},
-		yamlQuoteValues: {
-			parser: 'yaml' as const,
-			plugins: [pluginYAML],
-			yamlQuoteValues: true,
-			yamlQuoteValuesMatching: '^(\\d+|true|false|null)$',
-		},
-	};
-
-	const outputs = {
-		numeric: await format(TEST_YAML, options.numeric),
-		whitespaceOrSlash: await format(TEST_YAML, options.whitespaceOrSlash),
-		yamlQuoteValues: await format(TEST_YAML, options.yamlQuoteValues),
-	};
-
-	expect(outputs).toMatchSnapshot();
-	await expect(format(outputs.numeric, options.numeric)).resolves.toBe(
-		outputs.numeric
-	);
-	await expect(
-		format(outputs.whitespaceOrSlash, options.whitespaceOrSlash)
-	).resolves.toBe(outputs.whitespaceOrSlash);
-	await expect(
-		format(outputs.yamlQuoteValues, options.yamlQuoteValues)
-	).resolves.toBe(outputs.yamlQuoteValues);
 });
 
 test('applies YAML options to Markdown front matter', async () => {
@@ -1707,21 +1948,27 @@ test('reports YAML errors after `insertPragma` without source locations', async 
 	expect(error.cause).toBeInstanceOf(YAMLParseError);
 });
 
-test('reports YAML errors with source locations after an existing pragma', async () => {
-	const error = await getSyntaxError(
-		format('# @prettier\nfoo: bar\nfoo: baz\n', {
-			insertPragma: true,
-			parser: 'yaml',
-			plugins: [pluginYAML],
-		})
-	);
+test.each([
+	{ line: 3, pragma: '@prettier', prefix: '# @prettier\n' },
+	{ line: 4, pragma: '@format', prefix: '# @format\n\n' },
+])(
+	'reports YAML error locations after an existing `$pragma` pragma',
+	async ({ line, prefix }) => {
+		const error = await getSyntaxError(
+			format(`${prefix}foo: bar\nfoo: baz\n`, {
+				insertPragma: true,
+				parser: 'yaml',
+				plugins: [pluginYAML],
+			})
+		);
 
-	expect(error.cause).toHaveProperty('message', error.message);
-	expect(error).toHaveProperty('loc', {
-		end: { column: 2, line: 3 },
-		start: { column: 1, line: 3 },
-	});
-});
+		expect(error.cause).toHaveProperty('message', error.message);
+		expect(error).toHaveProperty('loc', {
+			end: { column: 2, line },
+			start: { column: 1, line },
+		});
+	}
+);
 
 test('reports YAML errors without source locations after an ambiguous existing pragma', async () => {
 	const pragma = '# @format\n\n';
@@ -1996,9 +2243,9 @@ test('keeps quotes when a line in a multi-line string ends with a colon', async 
 test.each([
 	{
 		context: 'a root string followed by a comment',
-		input: '"\\n"\n# foo\n',
+		input: '"\\n"\n# Comment\n',
 		options: {},
-		output: '"\\n"\n# foo\n',
+		output: '"\\n"\n# Comment\n',
 	},
 	{
 		context: 'a root string with both inline and document comments',
@@ -2008,9 +2255,9 @@ test.each([
 	},
 	{
 		context: 'a comment before the next document',
-		input: '"foo: bar\\nbaz"\n\n# qux\n\n---\nquux: 1\n',
+		input: '"foo: bar\\nbaz"\n\n# Comment\n\n---\nqux: 1\n',
 		options: {},
-		output: '|-\n  foo: bar\n  baz\n...\n# qux\n---\nquux: 1\n',
+		output: '|-\n  foo: bar\n  baz\n...\n# Comment\n---\nqux: 1\n',
 	},
 	{
 		context: 'a root string starting with a document marker',
@@ -2076,15 +2323,15 @@ test.each([
 	},
 	{
 		context: 'a folded string before a comment',
-		input: '"foo: bar\\nbaz"\n\n# qux\n\n---\nquux: 1\n',
+		input: '"foo: bar\\nbaz"\n\n# Comment\n\n---\nqux: 1\n',
 		options: { yamlBlockStyle: 'folded' },
-		output: '>-\n  foo: bar\n\n  baz\n...\n# qux\n---\nquux: 1\n',
+		output: '>-\n  foo: bar\n\n  baz\n...\n# Comment\n---\nqux: 1\n',
 	},
 	{
 		context: 'a blank line before a trailing document comment',
-		input: '"\\n"\n# foo\n---\nbar: 1\n',
+		input: '"\\n"\n# Comment\n---\nbar: 1\n',
 		options: {},
-		output: '|+\n\n... # foo\n---\nbar: 1\n',
+		output: '|+\n\n... # Comment\n---\nbar: 1\n',
 	},
 	{
 		context: 'the YAML 1.2 schema after an unused tag directive',
@@ -2903,6 +3150,18 @@ test('quotes block scalars that can’t use plain style in a flow collection', a
 
 test.each([
 	{
+		input: '"foo\\n\\n" # Comment\n',
+		output: '|+ # Comment\n  foo\n\n',
+	},
+	{
+		input: '"foo\\n\\n"\n# Comment\n',
+		output: '|+\n  foo\n\n# Comment',
+	},
+	{
+		input: 'foo:\n  bar: "  baz\\nqux"\n',
+		output: 'foo:\n  bar: |2-\n      baz\n    qux\n',
+	},
+	{
 		input: 'foo: "bar\\nbaz" # Comment\n',
 		output: 'foo: |- # Comment\n  bar\n  baz\n',
 	},
@@ -2915,7 +3174,7 @@ test.each([
 		output: 'foo: |+\n  bar\n\nbaz: qux\n',
 	},
 ])(
-	'preserves comments and final line breaks in restyled block scalars',
+	'preserves comments and whitespace when converting strings to literal blocks',
 	async ({ input, output: expectedOutput }) => {
 		const options = {
 			parser: 'yaml' as const,
