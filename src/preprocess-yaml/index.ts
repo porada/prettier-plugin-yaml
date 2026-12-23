@@ -233,25 +233,29 @@ export default function preprocessYAML(
 	}
 
 	const scalarVisitor: Parameters<typeof visit>[1] = {
-		// An omitted value has no scalar node. If the pattern matches `null`,
-		// add a node to quote the value. Skip members of `!!set` mappings.
 		Pair(_key, pair, path) {
 			const collection = path.at(-1);
 
 			// In `!!pairs` and `!!omap`, pairs sit directly in a sequence.
-			if (
-				isSeq(collection) &&
-				(yamlCollectionStyle === 'flow' ||
-					(yamlCollectionStyle !== 'block' && collection.flow))
-			) {
+			if (isSeq(collection) && collection.flow) {
 				hasFlowPairs = true;
 			}
 
-			if (pair.value !== null || !quoteNull || isYAMLSet(collection)) {
+			if (pair.value !== null || isYAMLSet(collection)) {
 				return;
 			}
 
 			const key = pair.key as Node;
+
+			// An omitted value needs a node for quoting. When the key’s comment
+			// forces block style, writing the value also keeps Prettier from
+			// putting the colon inside a multi-line comment.
+			const needsValue =
+				yamlCollectionStyle === 'flow' && key.comment?.includes('\n');
+
+			if (!quoteNull && !needsValue) {
+				return;
+			}
 
 			const value = new Scalar(null);
 
@@ -297,6 +301,19 @@ export default function preprocessYAML(
 					return;
 				}
 
+				const parent = path.at(-1);
+
+				// In flow style, empty items can vanish or leave stray commas.
+				if (
+					yamlCollectionStyle === 'flow' &&
+					value === null &&
+					node.source === '' &&
+					isSeq(parent) &&
+					parent.flow
+				) {
+					node.source = 'null';
+				}
+
 				// Use the source spelling to preserve numeric precision and
 				// avoid local time zone conversions for timestamps.
 				const stringValue =
@@ -329,17 +346,9 @@ export default function preprocessYAML(
 				return;
 			}
 
-			// A scalar at the document root can use block style even when
-			// collections use flow style. Without `yamlCollectionStyle`, check
-			// the style of each enclosing collection in the parsed document.
-			const isInFlowCollection =
-				yamlCollectionStyle !== 'block' &&
-				path.some(
-					(ancestor) =>
-						isCollection(ancestor) &&
-						(yamlCollectionStyle === 'flow' ||
-							ancestor.flow === true)
-				);
+			const isInFlowCollection = path.some(
+				(ancestor) => isCollection(ancestor) && ancestor.flow
+			);
 
 			// Prettier can add blank lines or trim whitespace in block keys.
 			// Protect the last value in both front matter and fenced code
@@ -399,6 +408,12 @@ export default function preprocessYAML(
 	for (const [index, document] of documents.entries()) {
 		const previousNeedsBoundary = needsBoundary;
 
+		if (yamlCollectionStyle) {
+			// Choose collection styles before scalar styles. Flow collections
+			// can’t contain block scalars.
+			setCollectionStyle(document, yamlCollectionStyle);
+		}
+
 		needsBoundary = false;
 		visit(document, scalarVisitor);
 
@@ -432,12 +447,6 @@ export default function preprocessYAML(
 		.map((document) =>
 			document.toString({
 				...(yamlBlockStyle && { blockQuote: yamlBlockStyle }),
-				// With `collectionStyle: 'flow'`, `yaml` would quote a block
-				// scalar at the document root.
-				...(yamlCollectionStyle &&
-					isCollection(document.contents) && {
-						collectionStyle: yamlCollectionStyle,
-					}),
 				// Keep line breaks escaped in double-quoted strings. Prettier
 				// can trim an escaped space at a physical line ending and
 				// change the string’s value.
@@ -473,6 +482,37 @@ export default function preprocessYAML(
 
 	// The parent printer supplies the line break after embedded YAML.
 	return embedded ? output.slice(0, -1) : output;
+}
+
+/**
+ * Applies the requested style, falling back to block style for trailing
+ * comments below the root.
+ */
+function setCollectionStyle(
+	document: ReturnType<typeof parseAllDocuments>[number],
+	style: NonNullable<PluginOptions['yamlCollectionStyle']>
+): void {
+	visit(document, {
+		Node(key, node, path) {
+			// In flow style, Prettier can put a comma inside a trailing comment
+			// or directly before the `#`. No comma follows the root.
+			const hasTrailingComment =
+				key !== null && typeof node.comment === 'string';
+
+			if (isCollection(node)) {
+				node.flow = style === 'flow' && !hasTrailingComment;
+			}
+
+			// A flow collection can’t contain a block collection.
+			if (style === 'flow' && hasTrailingComment) {
+				for (const ancestor of path) {
+					if (isCollection(ancestor)) {
+						ancestor.flow = false;
+					}
+				}
+			}
+		},
+	});
 }
 
 /**

@@ -546,6 +546,233 @@ test('supports `yamlQuoteKeysMatching`', async () => {
 	).resolves.toBe(outputs.yamlQuoteKeys);
 });
 
+test.each([
+	{
+		input: 'foo: # Empty\nbar:\n  -\n  - baz\n',
+		output: 'foo: # Empty\nbar: [null, baz]\n',
+	},
+	{
+		input: 'foo:\n  - bar # First\n  - baz\nqux:\n  - foo\n  - bar\n',
+		output: 'foo:\n  - bar # First\n  - baz\nqux: [foo, bar]\n',
+	},
+	{
+		input: 'foo:\n  bar: baz\n  # Last\nqux:\n  - foo\n',
+		output: 'foo:\n  bar: baz\n  # Last\nqux: [foo]\n',
+	},
+	{
+		input: '{ foo: bar, # First\n baz: qux }\n',
+		output: 'foo: bar # First\nbaz: qux\n',
+	},
+	{
+		input: 'foo: [bar, baz] # Items\n',
+		output: 'foo:\n  - bar\n  - baz\n  # Items\n',
+	},
+	{
+		input: 'foo:\n  ? bar # Comment\n',
+		output: 'foo:\n  ? bar # Comment\n',
+	},
+	{
+		input: '? foo # First\n# Second\n? bar\n',
+		output: 'foo:\n  null\n  # First\n  # Second\n\nbar: null\n',
+	},
+	{
+		input: '!!pairs\n- # First\n  # Second\n',
+		output: '!!pairs\n- : null\n    # First\n    # Second\n',
+	},
+	{
+		input: '!!set\n? foo # First\n# Second\n? bar\n',
+		output: '!!set\n? foo\n  # First\n  # Second\n? bar\n',
+	},
+	{
+		input: '? foo # Key\n? bar\nbaz: 1 # Last\n',
+		output: '? foo # Key\nbar: null\nbaz: 1 # Last\n',
+	},
+	{
+		input: 'foo: !!set\n  ? bar\n  # Set\n',
+		output: 'foo: !!set\n  ? bar # Set\n',
+	},
+	{
+		input: 'foo: &bar "baz"\nqux: *bar # Alias\n',
+		output: 'foo: &bar baz\nqux: *bar # Alias\n',
+	},
+	{ input: '- !!null # Comment\n', output: '- !!null  # Comment\n' },
+	{
+		input: '- &foo # Comment\n- *foo\n',
+		output: '- &foo  # Comment\n- *foo\n',
+	},
+])(
+	'uses block style for collections with trailing comments on entries',
+	async ({ input, output: expectedOutput }) => {
+		const options = {
+			parser: 'yaml',
+			plugins: [pluginYAML],
+			yamlCollectionStyle: 'flow' as const,
+		};
+
+		const output = await format(input, options);
+
+		expect(output).toBe(expectedOutput);
+		await expect(format(output, options)).resolves.toBe(output);
+		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
+	}
+);
+
+test.each([
+	{
+		input: '# Header\nfoo: bar\n',
+		output: '{\n  # Header\n  foo: bar,\n}\n',
+	},
+	{ input: '[foo,bar] # Root\n', output: '[foo, bar] # Root\n' },
+])(
+	'uses flow style when comments precede entries or follow the root',
+	async ({ input, output: expectedOutput }) => {
+		const options = {
+			parser: 'yaml',
+			plugins: [pluginYAML],
+			yamlCollectionStyle: 'flow' as const,
+		};
+
+		const output = await format(input, options);
+
+		expect(output).toBe(expectedOutput);
+		await expect(format(output, options)).resolves.toBe(output);
+		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
+	}
+);
+
+test('preserves comments on a bare key when the second pass adds `null`', async () => {
+	const input = '{ foo, # First\n  # Second\n  bar: 1 }\n';
+	const options = {
+		parser: 'yaml',
+		plugins: [pluginYAML],
+		yamlCollectionStyle: 'flow' as const,
+	};
+
+	const output = await format(input, options);
+	const second = await format(output, options);
+
+	expect(output).toBe('? foo # First\n# Second\nbar: 1\n');
+	expect(second).toBe('foo:\n  null\n  # First\n  # Second\n\nbar: 1\n');
+	await expect(format(second, options)).resolves.toBe(second);
+	expect(parseYAML(output)).toStrictEqual(parseYAML(input));
+	expect(parseYAML(second)).toStrictEqual(parseYAML(input));
+});
+
+test.each(['always', 'never', 'preserve'] as const)(
+	'keeps the colon outside a bare key’s comment with `proseWrap` set to `%s`',
+	async (proseWrap) => {
+		const input = '? foo # First\n# Second\nbar:\n  - item # Comment\n';
+		const options = {
+			parser: 'yaml',
+			plugins: [pluginYAML],
+			proseWrap,
+			yamlCollectionStyle: 'flow' as const,
+		};
+
+		const output = await format(input, options);
+
+		expect(output).toBe(
+			'foo:\n  null\n  # First\n  # Second\n\nbar:\n  - item # Comment\n'
+		);
+		await expect(format(output, options)).resolves.toBe(output);
+		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
+	}
+);
+
+test.each([
+	{
+		input: '? foo # Key\n? bar\n',
+		output: 'foo: "null" # Key\nbar: "null"\n',
+	},
+	{
+		input: '!!set\n? foo # Key\n? bar\n',
+		output: '!!set\n? foo # Key\n? bar\n',
+	},
+])(
+	'uses block style for commented keys and quotes `null` only outside `!!set`',
+	async ({ input, output: expectedOutput }) => {
+		const options = {
+			parser: 'yaml',
+			plugins: [pluginYAML],
+			yamlCollectionStyle: 'flow' as const,
+			yamlQuoteValuesMatching: '^null$',
+		};
+
+		const output = await format(input, options);
+
+		expect(output).toBe(expectedOutput);
+		await expect(format(output, options)).resolves.toBe(output);
+	}
+);
+
+test('applies `yamlBlockStyle` when a trailing comment prevents flow style', async () => {
+	const input = 'foo: "bar\\nbaz"\nqux: # Empty\n';
+	const options = {
+		parser: 'yaml',
+		plugins: [pluginYAML],
+		yamlBlockStyle: 'literal' as const,
+		yamlCollectionStyle: 'flow' as const,
+	};
+
+	const output = await format(input, options);
+
+	expect(output).toBe('foo: |-\n  bar\n  baz\nqux: # Empty\n');
+	await expect(format(output, options)).resolves.toBe(output);
+	expect(parseYAML(output)).toStrictEqual(parseYAML(input));
+});
+
+test.each([
+	{ input: '-\n', output: '[null]\n' },
+	{ input: '-\n- foo\n', output: '[null, foo]\n' },
+	{ input: '- foo\n-\n- bar\n', output: '[foo, null, bar]\n' },
+	{ input: 'foo:\n  - bar\n  -\n', output: '{ foo: [bar, null] }\n' },
+	{ input: '- &foo\n- *foo\n', output: '[&foo null, *foo]\n' },
+	{
+		input: '- ~\n- Null\n- ""\n- foo:\n-\n',
+		output: '[~, Null, "", { foo }, null]\n',
+	},
+])(
+	'writes empty sequence items as `null` in flow style',
+	async ({ input, output: expectedOutput }) => {
+		const options = {
+			parser: 'yaml',
+			plugins: [pluginYAML],
+			yamlCollectionStyle: 'flow' as const,
+		};
+
+		const output = await format(input, options);
+
+		expect(output).toBe(expectedOutput);
+		await expect(format(output, options)).resolves.toBe(output);
+		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
+	}
+);
+
+test('quotes empty sequence items matching `null` in flow style', async () => {
+	const input = '-\n- foo\n';
+	const options = {
+		parser: 'yaml',
+		plugins: [pluginYAML],
+		yamlCollectionStyle: 'flow' as const,
+		yamlQuoteValuesMatching: '^null$',
+	};
+
+	const output = await format(input, options);
+
+	expect(output).toBe('["null", foo]\n');
+	await expect(format(output, options)).resolves.toBe(output);
+});
+
+test('leaves sequence items empty in block style', async () => {
+	const input = '- foo\n-\n';
+	const options = { parser: 'yaml', plugins: [pluginYAML] };
+
+	await expect(format(input, options)).resolves.toBe(input);
+	await expect(
+		format(input, { ...options, yamlCollectionStyle: 'block' })
+	).resolves.toBe(input);
+});
+
 test.each(['!!omap', '!!pairs'])(
 	'quotes keys at the implicit key length limit in a `%s` flow sequence',
 	async (tag) => {
