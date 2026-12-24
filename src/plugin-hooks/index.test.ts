@@ -55,6 +55,7 @@ test('returns `undefined` without a prior parser', async () => {
 	);
 
 	const options = {
+		parser: 'yaml',
 		plugins: [
 			null,
 			'missing-plugin',
@@ -492,16 +493,50 @@ test('shares the nearest lazy parser across both hooks', async () => {
 	const lazyPlugin = { parsers: { yaml: initialize } } as unknown as Plugin;
 	const options = { parser: 'yaml', plugins: [lazyPlugin, pluginYAML] };
 
-	const expected = await format(TEST_YAML, {
+	const expectedOutput = await format(TEST_YAML, {
 		...options,
 		plugins: [pluginYAML],
 	});
 	const output = await format(TEST_YAML, options);
 
-	expect(output).toBe(expected);
+	expect(output).toBe(expectedOutput);
 	expect(initialize).toHaveBeenCalledTimes(1);
 	expect(preprocess).toHaveBeenCalledTimes(1);
 	expect(parse).toHaveBeenCalledTimes(1);
+});
+
+test('initializes separate lazy parsers for front matter and a YAML fence', async () => {
+	const input =
+		'---\nfoo: [bar,baz]\n---\n\n```yaml\nqux: [quux,corge]\n```\n';
+	const initialize = vi.fn(() => ({
+		...prettierParsers.yaml,
+		parse: vi.fn(prettierParsers.yaml.parse),
+		preprocess: vi.fn((text: string) => text),
+	}));
+	const prior = { parsers: { yaml: initialize } } as unknown as Plugin;
+	const options = {
+		parser: 'markdown',
+		yamlCollectionStyle: 'block' as const,
+	};
+	const expectedOutput = await format(input, {
+		...options,
+		plugins: [pluginYAML],
+	});
+
+	const output = await format(input, {
+		...options,
+		plugins: [prior, pluginYAML],
+	});
+
+	expect(output).toBe(expectedOutput);
+	expect(initialize).toHaveBeenCalledTimes(2);
+
+	for (const result of initialize.mock.results) {
+		assert(result.type === 'return');
+
+		expect(result.value.preprocess).toHaveBeenCalledTimes(1);
+		expect(result.value.parse).toHaveBeenCalledTimes(1);
+	}
 });
 
 test('shares a lazy initialization error across both hooks', async () => {
@@ -531,13 +566,13 @@ test('stops at the nearest parser even when it omits `preprocess`', async () => 
 	};
 	const options = { parser: 'yaml', plugins: [first, nearest, pluginYAML] };
 
-	const expected = await format(TEST_YAML, {
+	const expectedOutput = await format(TEST_YAML, {
 		...options,
 		plugins: [pluginYAML],
 	});
 	const output = await format(TEST_YAML, options);
 
-	expect(output).toBe(expected);
+	expect(output).toBe(expectedOutput);
 	expect(preprocess).not.toHaveBeenCalled();
 	expect(parse).toHaveBeenCalledTimes(1);
 });
@@ -574,13 +609,13 @@ test('uses location functions the earlier parser changes during preprocessing', 
 		parser: 'yaml',
 		plugins: [{ parsers: { yaml: prior } }, pluginYAML],
 	};
-	const expected = await format(TEST_YAML, {
+	const expectedOutput = await format(TEST_YAML, {
 		...options,
 		plugins: [pluginYAML],
 	});
 	const output = await format(TEST_YAML, options);
 
-	expect(output).toBe(expected);
+	expect(output).toBe(expectedOutput);
 	expect(parse).toHaveBeenCalledTimes(1);
 });
 

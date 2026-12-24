@@ -22,8 +22,7 @@ export function createPriorParserResolver(
 		options: ParserOptions
 	): Promise<ResolvedPriorParser | undefined> {
 		const { plugins } = options;
-		const selectedName =
-			typeof options.parser === 'string' ? options.parser : 'yaml';
+		const selectedName = options.parser as string;
 		let delegatedPlugins = plugins;
 
 		for (let index = plugins.length - 1; index >= 0; index -= 1) {

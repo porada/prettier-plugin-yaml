@@ -15,8 +15,8 @@ import preprocessYAML, {
 } from './preprocess-yaml/index.ts';
 
 /**
- * Creates a parser that defers to the prior compatible parser before Prettier’s
- * native parser.
+ * Creates a parser that delegates to the nearest earlier parser or, if none
+ * exists, to Prettier’s native parser. It rejects incompatible AST formats.
  */
 function createParser(): Parser {
 	async function parse(
