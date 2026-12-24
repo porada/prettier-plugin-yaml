@@ -6,6 +6,7 @@ The plugin uses `yaml` to rewrite the document stream before Prettier formats it
 
 With `embeddedLanguageFormatting: 'auto'`, Prettier’s YAML printer tries to format `.lintstagedrc`, `.prettierrc`, and `.stylelintrc` as JSON. This can turn the plain string `0X1F` into a number or rewrite `1e0` as `1`. When the plugin applies its YAML options, it keeps the file in YAML if the output meets any of these conditions.
 
+- A mapping value is omitted. For example, the JSON parser can read `{ foo:1 }` as a key `foo` with the value `1` instead of a key `foo:1` with a null value.
 - A scalar contains a backslash outside double quotes. The JSON printer can introduce double quotes that turn a literal backslash into an escape.
 - A scalar in plain style begins or ends with whitespace that JavaScript trims. The JSON parser can discard that whitespace and read a string as a number or an empty array slot.
 - A scalar in plain style contains `/*`, `//`, `<!--`, or `-->`. The JSON printer can treat part of the string as a comment and reformat the rest.
@@ -53,7 +54,7 @@ With `yamlCollectionStyle: 'flow'`, the plugin supplies an explicit `null` for a
 
 ### Cursor and Range Formatting
 
-An active cursor or a partial range leaves formatting to Prettier. The plugin skips its YAML options and input duplicate-key checks.
+When you format a file directly with the `yaml` parser, an active cursor or a partial range leaves formatting to Prettier. The plugin skips its YAML options and input duplicate-key checks. Prettier resets the cursor and range before formatting embedded YAML, so the plugin can still apply its options and check for duplicate keys there.
 
 Prettier removes a leading byte order mark and normalizes line endings to LF before the plugin sees the text and offsets. A cursor before the mark becomes inactive (`cursorOffset: -1`). The plugin compares `rangeEnd` with the input length on each pass. If line ending normalization or an earlier `preprocess` hook shortens the text enough, a range starting at zero can cover the whole result on the next pass, enabling YAML options and duplicate-key checks.
 
@@ -144,7 +145,7 @@ When `yamlQuoteKeysMatching` or `yamlQuoteValuesMatching` matches a string, the 
 
 When `yaml` would otherwise choose single quotes under `singleQuote: true`, Prettier keeps the matched form double-quoted if it contains an escape other than `\"`. A tab can become `\t` or a physical line break can become `\n` without changing the string.
 
-An explicitly tagged scalar follows string rules whenever `yaml` resolves it to a JavaScript string. The plugin uses the string writer for custom-tagged strings and unresolved `!!int` and `!!float` strings. Quoting options skip explicitly tagged non-strings. Their tag writers determine the spelling.
+An explicitly tagged scalar follows string rules whenever `yaml` resolves it to a JavaScript string. The plugin uses the string writer for custom-tagged strings, unresolved `!!int` and `!!float` strings, and unresolved `!!timestamp` strings in YAML 1.1. Quoting options skip explicitly tagged non-strings. Their tag writers determine the spelling.
 
 Prettier can treat a document as empty when its only value is a plain scalar made up of whitespace that JavaScript trims. For example, removing the quotes around a lone `U+2028` can leave a blank document on the next pass.
 

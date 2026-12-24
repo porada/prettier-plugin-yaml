@@ -291,6 +291,9 @@ export default function preprocessYAML(
 				return;
 			}
 
+			// JSON can read a colon in a bare key as a value separator.
+			requiresYAML ||= omitted;
+
 			// In block mappings, `yaml` uses `?` for alias keys and bare keys
 			// with trailing comments. If the value has no text, the next empty
 			// key’s colon can merge the two entries.

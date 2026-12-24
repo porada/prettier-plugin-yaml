@@ -312,6 +312,21 @@ test.each([
 	expect(output).toBe(expectedOutput);
 });
 
+test('respects a partial range after an existing `@prettier` pragma', async () => {
+	const input = '# @prettier\n\nfoo: [a,b]\nbar: ["c"]\n';
+	const options = {
+		insertPragma: true,
+		parser: 'yaml' as const,
+		rangeEnd: input.length - '# @format\n\n'.length,
+		yamlQuoteValues: true,
+	};
+
+	const expectedOutput = await format(input, options);
+	const output = await format(input, { ...options, plugins: [pluginYAML] });
+
+	expect(output).toBe(expectedOutput);
+});
+
 test('respects `requirePragma`', async () => {
 	const input = '# @format\nfoo: [bar,baz]\n';
 	const unformattedInput = 'foo: [bar,baz]\n';
@@ -1427,6 +1442,11 @@ test.each([
 		output: 'foo:\n  "bar\\n\\n"\n  # Comment 1\n  # Comment 2\n',
 	},
 	{
+		input: "foo: 'bar\n\n\n  '\n",
+		output: 'foo: "bar\\n\\n"\n',
+		singleQuote: true,
+	},
+	{
 		input: "foo: 'bar'\nbaz: 'qux\n\n\n  '\n",
 		output: 'foo: bar\nbaz: "qux\\n\\n"\n',
 	},
@@ -1448,10 +1468,11 @@ test.each([
 	},
 ])(
 	'preserves trailing whitespace in quoted strings in Markdown front matter',
-	async ({ input, output: expectedOutput }) => {
+	async ({ input, output: expectedOutput, singleQuote }) => {
 		const options = {
 			parser: 'markdown' as const,
 			plugins: [pluginYAML],
+			singleQuote,
 			yamlCollectionStyle: 'block' as const,
 		};
 		const delimiter = '---\n';
@@ -1556,6 +1577,18 @@ test.each([
 );
 
 test.each([
+	{
+		filepath: '.prettierrc',
+		input: '{"foo:1"}\n',
+		options: {},
+		output: '{ foo:1 }\n',
+	},
+	{
+		filepath: '.prettierrc',
+		input: '{"yamlQuoteKeysMatching": "^\\\\d+$"}\n',
+		options: { yamlQuoteValues: true },
+		output: '{ "yamlQuoteKeysMatching": "^\\\\d+$" }\n',
+	},
 	{
 		filepath: '.prettierrc',
 		input: '1e0\n',
@@ -1699,6 +1732,21 @@ test.each([
 		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
 	}
 );
+
+test('keeps JSON formatting after quoting an omitted value as a string', async () => {
+	const input = '{"foo"}\n';
+	const options = {
+		filepath: '.prettierrc',
+		parser: 'yaml' as const,
+		plugins: [pluginYAML],
+		yamlQuoteValuesMatching: '^null$',
+	};
+
+	const output = await format(input, options);
+
+	expect(output).toBe('{ "foo": "null" }\n');
+	await expect(format(output, options)).resolves.toBe(output);
+});
 
 test('keeps JSON formatting for ordinary decimal values in configuration files', async () => {
 	const input = '{foo: 0.5, bar: 2, baz: "123"}\n';
@@ -2095,23 +2143,24 @@ test('formats YAML with parser warnings', async () => {
 	await expect(format(output, options)).resolves.toBe(output);
 });
 
-test.each(['!!float', '!!int'])(
-	'preserves strings with an explicit `%s` tag',
-	async (tag) => {
-		const input = `foo: ${tag} "bar: baz"
+test.each([
+	{ prefix: '', tag: '!!float' },
+	{ prefix: '', tag: '!!int' },
+	{ prefix: '%YAML 1.1\n---\n', tag: '!!timestamp' },
+])('preserves strings with an explicit `$tag` tag', async ({ prefix, tag }) => {
+	const input = `${prefix}foo: ${tag} "bar: baz"
 qux: ${tag} "# Comment"
 `;
-		const options = {
-			parser: 'yaml' as const,
-			plugins: [pluginYAML],
-		};
+	const options = {
+		parser: 'yaml' as const,
+		plugins: [pluginYAML],
+	};
 
-		const expectedOutput = await format(input, { parser: 'yaml' });
-		const output = await format(input, options);
+	const expectedOutput = await format(input, { parser: 'yaml' });
+	const output = await format(input, options);
 
-		expect(output).toBe(expectedOutput);
-	}
-);
+	expect(output).toBe(expectedOutput);
+});
 
 test.each([
 	{ option: 'yamlQuoteValues', settings: { yamlQuoteValues: true } },
@@ -2340,6 +2389,13 @@ test.each([
 		output: '|+\n\n... # Comment\n---\nbar: 1\n',
 	},
 	{
+		context:
+			'a comment after an empty sequence following a multi-line document',
+		input: '"foo\\nbar"\n---\n[]\n# Comment\n---\nbaz: 1\n',
+		options: {},
+		output: 'foo\n\nbar\n---\n[]\n...\n# Comment\n---\nbaz: 1\n',
+	},
+	{
 		context: 'the YAML 1.2 schema after an unused tag directive',
 		input: '%YAML 1.1\n---\nfoo: 1\n...\n%TAG !e! tag:e,2000:\n---\nbar: "yes"\nbaz: 010\n',
 		options: {},
@@ -2356,8 +2412,8 @@ test.each([
 		const output = await format(input, options);
 
 		expect(output).toBe(expectedOutput);
-		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
 		await expect(format(output, options)).resolves.toBe(output);
+		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
 	}
 );
 

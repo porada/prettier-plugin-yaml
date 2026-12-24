@@ -143,6 +143,12 @@ test.each([
 	}
 );
 
+test('keeps single quotes on a flow value with `U+FEFF` when `singleQuote` is on', () => {
+	const input = "foo: [ 'bar\uFEFFbaz' ]\n";
+
+	expect(preprocess(input, { singleQuote: true })).toBe(input);
+});
+
 test('keeps single quotes on keys and values with `U+FEFF` when `singleQuote` is on', () => {
 	const input = "'foo\uFEFFbar': 'baz\uFEFFqux'\n";
 
