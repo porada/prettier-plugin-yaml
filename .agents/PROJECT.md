@@ -25,9 +25,11 @@ Use the [library comparisons](../AGENTS.md#review-formatting-behavior) to identi
 
 ### Collections
 
-The plugin doesn’t support sequences or mappings as keys. A string inside such a key can gain a line break on each pass. When the key is a multi-line flow mapping, Prettier can drop the `?` marker and produce invalid YAML.
+The plugin doesn’t support omitted keys or keys that are aliases, sequences, or mappings. With these keys, formatting can fail, change data, produce invalid YAML, or change the output again on a second pass. The exclusion covers only problems those keys cause, so unrelated entries keep their usual guarantees.
 
-When an empty key has a block mapping or sequence as its value, Prettier can put the first entry on the same line as the outer colon. The result, such as `: foo: bar` or `: - foo`, is invalid YAML.
+A key is omitted if it has no written content apart from any anchor or tag, as in `: value`, `&k : value`, or `!!null : value`. Written scalar keys such as `""`, `null`, `&k foo`, and `!Ref foo` remain supported. In `foo:`, only the value is omitted.
+
+In block style, the plugin can spell out an omitted key as `&k null` or `!!binary ""` to [keep the anchor or tag on the key](#scalar-spelling). After an alias key or a bare key with a trailing comment, the plugin can write the next omitted key as `null` to keep the entries from merging. This can happen even when the alias’s value gains quotes during formatting.
 
 In a `!!set`, `yamlQuoteValuesMatching` skips the required null value of each member, whether written or omitted. Empty mappings and sequences keep their `{}` and `[]` delimiters even in block style.
 
@@ -37,11 +39,11 @@ Leading comments and comments after the document root don’t affect the choice.
 
 After formatting, `yaml` can attach a comment to a different node or treat a trailing comment as a leading one. The affected collections can switch from flow to block style or vice versa on a later pass. If `yaml` attaches consecutive comments to a bare key, the plugin can write an explicit `null` on the next pass.
 
-In flow sequences tagged `!!omap` or `!!pairs`, Prettier can misplace a comma when an empty key has a comment. This can happen when `yamlCollectionStyle` is unset and the sequence keeps its original flow style. The comma can fall inside the comment or directly before the `#`. This can change the comment or layout, drop an entry, or cause `yaml` to reject the output on a later pass. If the last key is empty and carries an anchor or a `!!null` tag, Prettier can throw even without a comment.
+The `yaml` writer can drop the quotes from `!!null ""`. If this key has no value and comes last in a flow mapping or a flow sequence tagged `!!omap` or `!!pairs`, Prettier can throw.
 
-If the last item in a flow sequence is an empty `!!null` with a comment, Prettier can put the trailing comma on a separate line. The `yaml` parser then rejects the output on the next pass. This includes `!!null ""`, which `yaml` writes without the quotes.
+If the last item in a flow sequence is an empty `!!null` with a comment, Prettier can put the trailing comma on a separate line. The `yaml` parser then rejects the output on the next pass. This includes `!!null ""`.
 
-A scalar key is multi-line if its parsed string contains a carriage return (`\r`) or line feed (`\n`), even when written as an escape. The [second-pass stability requirement](../AGENTS.md#review-formatting-behavior) covers single-line keys and multi-line values. It excludes layout changes caused by a multi-line key, including changes to neighboring entries and enclosing collections. The rules for quoting, data preservation, and valid output still apply, subject to their documented exceptions.
+A scalar key is multi-line if its parsed string contains a carriage return (`\r`) or line feed (`\n`), even when written as an escape. The [second-pass stability requirement](../AGENTS.md#review-formatting-behavior) covers supported single-line keys and multi-line values. It excludes layout changes caused by a multi-line key, including changes to neighboring entries and enclosing collections. The rules for quoting, data preservation, and valid output still apply, subject to their documented exceptions.
 
 For example, Prettier can add or drop a colon when a mapping entry has no written value. This can change whether `yaml` treats the keys as implicit on the next pass. It may then add or remove quotes around a multi-line key or spell out its omitted value as `null` without changing the data.
 
@@ -90,15 +92,13 @@ The plugin reports duplicate mapping keys by design. It doesn’t detect every d
 
 The input duplicate-key check matches a node to itself. Otherwise it compares only scalars, using strict equality of resolved values except for two non-`NaN` numbers with source text for both, which it compares by exact numeric value. Distinct `NaN` nodes and separately resolved objects such as timestamps do not match. Tag resolution can also enforce its own duplicate-key rules. For example, `!!omap` rejects two `NaN` keys.
 
-Quoting options leave alias nodes intact. Even with `yamlQuoteKeys` enabled, an alias key stays an alias.
+Quoting options leave alias nodes intact.
 
 #### Implicit Key Length
 
 In block mappings and single pairs inside flow sequences, `yaml` requires the colon to fall within 1,024 characters of an implicit key’s start. In a block mapping, the plugin silently keeps a plain string key without a tag or anchor unquoted if adding quotes would exceed that limit. This can happen with a key of 1,023 or 1,024 characters even when a quoting option matches it.
 
 When `yaml` writes an explicit key, Prettier can drop the `?` marker, leaving an implicit key that exceeds the limit and fails to parse on the next pass. This can happen with tags, anchors, non-string keys, quoted multi-line keys whose line breaks become escapes, or a long key followed by a newly written `null` value.
-
-When a key over the limit has an omitted or empty value and the next key is empty, the entries can merge before Prettier runs. In block style, `yaml` writes `?` before the long key. The next entry’s colon can then make that entry part of the long key’s value.
 
 In flow-style `!!pairs` and `!!omap` sequences, quoting a key, adding a missing value, or rewriting a braced or explicit pair can push it past that limit. The plugin then discards its own edits to the entire stream and passes the input it received after any earlier preprocessing to Prettier. It warns once and includes the file path when available. Each fenced YAML block is a separate stream.
 
@@ -108,7 +108,7 @@ Prettier can drop an empty value’s colon or a tag or anchor inside braces. If 
 
 A collision occurs when two distinct keys become the same string, either directly through `yamlQuoteKeys` or `yamlQuoteKeysMatching`, or through an alias to an anchored scalar converted by either key option or `yamlQuoteValuesMatching`. Every alias takes the anchor’s new type, even without a collision.
 
-For **sibling** keys, `!!omap` rejects direct collisions on the first pass. Ordinary mappings and `!!set` can print both keys, then fail duplicate-key validation on the next pass. With an alias on either side, formatting stays stable, but conversion to JavaScript keeps only one mapping entry or set member and rejects duplicate `!!omap` keys. `!!pairs` retains both entries throughout in either case.
+For **sibling** keys, `!!omap` rejects direct collisions on the first pass. Ordinary mappings and `!!set` can print both keys, then fail duplicate-key validation on the next pass. When either key is an [alias](#collections), conversion to JavaScript keeps only one mapping entry or set member and rejects duplicate `!!omap` keys. `!!pairs` retains both entries throughout in either case.
 
 When the keys meet through a **merge**, formatting stays stable. Consumers that apply merges, including `yaml` in YAML 1.1, prefer an explicit entry in the receiving mapping. Among merge sources, the first source containing the key wins.
 
@@ -154,11 +154,7 @@ When `yaml` can’t honor a request for plain style, it chooses quotes or a bloc
 
 ## Scalar Spelling
 
-When a block mapping is the value of a mapping entry, an anchor or tag on its empty first key can attach to the entire mapping. The plugin writes `null` if the key resolves to null and quotes the key if it resolves to an empty binary value. Key quoting options can still convert an untagged null key to the string `"null"`. In a `!!set`, the `?` marker already keeps the anchor or tag on the key.
-
-In a block mapping, `yaml` writes `?` before alias keys and bare keys with a trailing comment. When the value has no text, a colon on the next line can make the following entry part of that value. To keep the entries separate, the plugin writes the next empty key as `null` unless an anchor or tag already precedes the colon.
-
-For alias keys, the plugin checks the value before applying quoting options. It still writes the next empty key as `null` when the alias’s empty binary value has quotes or block style, or when `yamlQuoteValuesMatching` turns an empty value into `"null"`.
+When a block mapping is the value of a mapping entry, an anchor or tag on its first key can attach to the entire mapping if `yaml` drops the key’s content. If that first key is a written scalar with empty content that resolves to null, the plugin spells out `null`. For example, `!!null ""` becomes `!!null null`. The plugin quotes empty binary keys in that position. In a `!!set`, the `?` marker already keeps the anchor or tag on the key.
 
 The plugin writes numbers from their source text. Writing the parsed JavaScript number can round a large integer or lose precision in a decimal.
 

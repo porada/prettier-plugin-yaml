@@ -663,6 +663,12 @@ test.each([
 		style: 'block',
 	},
 	{
+		context: 'the `!!null` tag on a quoted empty key',
+		input: 'foo: { !!null "" : bar }\n',
+		output: 'foo:\n  !!null null: bar\n',
+		style: 'block',
+	},
+	{
 		context: 'an empty `!!binary` key and its alias in YAML 1.1',
 		input: '%YAML 1.1\n---\nfoo: { &bar !!binary : baz }\nqux: *bar\n',
 		output: '%YAML 1.1\n---\nfoo:\n  &bar !!binary "": baz\nqux: *bar\n',
