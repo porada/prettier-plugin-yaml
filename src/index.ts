@@ -132,8 +132,4 @@ export const options = {
 	},
 } satisfies NonNullable<Plugin['options']>;
 
-export const defaultOptions = {
-	useTabs: false,
-} satisfies NonNullable<Plugin['defaultOptions']>;
-
 export type { PluginOptions };

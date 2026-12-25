@@ -11,14 +11,11 @@ import * as pluginYAML from './index.ts';
 test('exposes correct public API', () => {
 	expectTypeOf(pluginYAML).toExtend<Plugin>();
 
-	expect(pluginYAML).toHaveProperty('defaultOptions');
 	expect(pluginYAML).toHaveProperty('options');
 	expect(pluginYAML).toHaveProperty('parsers');
 
-	expect(pluginYAML.defaultOptions).toHaveProperty('useTabs', false);
 	expect(pluginYAML.parsers).toHaveProperty('yaml');
 
-	expectTypeOf(pluginYAML.defaultOptions.useTabs).toExtend<boolean>();
 	expectTypeOf(pluginYAML.parsers.yaml).toExtend<Parser>();
 
 	function checkOption(key: keyof PluginOptions) {
@@ -402,7 +399,7 @@ test('respects `trailingComma`', async () => {
 	await expect(format(output, options)).resolves.toBe(output);
 });
 
-test('respects `useTabs`', async () => {
+test('indents YAML with spaces even when `useTabs` is enabled', async () => {
 	const output = await format('foo:\n  bar:\n    baz: qux\n', {
 		parser: 'yaml',
 		plugins: [pluginYAML],
