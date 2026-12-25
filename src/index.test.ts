@@ -1113,6 +1113,134 @@ test('leaves sequence items empty in block style', async () => {
 	).resolves.toBe(input);
 });
 
+test.each([
+	{
+		context: 'an empty value before a key with a written value',
+		input: `x:\n${'a'.repeat(1022)}: 1\n`,
+		options: { yamlQuoteKeys: true },
+	},
+	{
+		context: 'an empty value before a key with no value',
+		input: `x:\n${'a'.repeat(1022)}:\n`,
+		options: { yamlQuoteKeys: true },
+	},
+	{
+		context: 'an empty value inside the previous mapping',
+		input: `r:\n  x:\n${'a'.repeat(1022)}: 1\n`,
+		options: { yamlQuoteKeys: true },
+	},
+	{
+		context: 'an empty item at the end of a sequence',
+		input: `%YAML 1.1\n---\nr:\n  - 1\n  -\n${'a'.repeat(1020)}\u2028: 1\n`,
+		options: {},
+	},
+	{
+		context: 'a double quote in a single-quoted key',
+		input: `x:\n'"${'a'.repeat(1020)}': 1\n`,
+		options: { singleQuote: true, yamlQuoteKeys: true },
+	},
+	{
+		context: 'a leading `U+FEFF` after an empty value',
+		input: `x:\n\uFEFF${'a'.repeat(1021)}: 1\n`,
+		options: {},
+	},
+])(
+	'leaves a block mapping to Prettier when $context makes a key too long',
+	async ({ input, options: overrides }) => {
+		const warn = spyOnWarnings();
+		const options = { parser: 'yaml', plugins: [pluginYAML], ...overrides };
+
+		const output = await format(input, options);
+
+		expect(output).toBe(input);
+		expect(warn).toHaveBeenCalledTimes(1);
+	}
+);
+
+test('uses block style once Prettier drops an empty value’s colon', async () => {
+	const warn = spyOnWarnings();
+	const key = 'a'.repeat(1024);
+	const input = `{ x: , ${key}: 1 }\n`;
+	const options = {
+		parser: 'yaml',
+		plugins: [pluginYAML],
+		yamlCollectionStyle: 'block' as const,
+	};
+	const plain = await format(input, { parser: 'yaml' });
+
+	const first = await format(input, options);
+	const second = await format(first, options);
+
+	expect(first).toBe(plain);
+	expect(second).toBe(`x: null\n${key}: 1\n`);
+	await expect(format(second, options)).resolves.toBe(second);
+	expect(parseYAML(first)).toStrictEqual(parseYAML(input));
+	expect(parseYAML(second)).toStrictEqual(parseYAML(input));
+	expect(warn).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+	{
+		context: 'a key after a written null value',
+		input: `{ x, ${'a'.repeat(1022)}: 1 }\n`,
+		options: { yamlCollectionStyle: 'block', yamlQuoteKeys: true },
+		output: `"x": null\n"${'a'.repeat(1022)}": 1\n`,
+	},
+	{
+		context: 'an explicit key with a trailing comment and no value',
+		input: `? "${'a'.repeat(1100)}" # Comment\nz: "foo"\n`,
+		options: {},
+		output: `? ${'a'.repeat(1100)} # Comment\nz: foo\n`,
+	},
+	{
+		context: 'a long explicit key wrapped across lines',
+		input: `{ '${'a'.repeat(600)} ${'b'.repeat(600)}' }\n`,
+		options: {
+			proseWrap: 'always',
+			yamlCollectionStyle: 'block',
+			yamlQuoteKeys: true,
+		},
+		output: `? "${'a'.repeat(600)}\n  ${'b'.repeat(600)}"\n`,
+	},
+	{
+		context: 'a long explicit set member',
+		input: `%YAML 1.1\n---\n!!set\n? ${'a'.repeat(1021)}\u2028\n? "b"\n`,
+		options: {},
+		output: `%YAML 1.1\n---\n!!set\n? "${'a'.repeat(1021)}\\L"\n? b\n`,
+	},
+] as const)(
+	'respects the implicit key limit for $context',
+	async ({ input, options: overrides, output: expectedOutput }) => {
+		const warn = spyOnWarnings();
+		const options = { parser: 'yaml', plugins: [pluginYAML], ...overrides };
+
+		const output = await format(input, options);
+
+		expect(output).toBe(expectedOutput);
+		await expect(format(output, options)).resolves.toBe(output);
+		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
+		expect(warn).not.toHaveBeenCalled();
+	}
+);
+
+test('escapes a YAML 1.1 separator at the implicit key length limit', async () => {
+	const warn = spyOnWarnings();
+	const key = 'a'.repeat(1020);
+	const input = `%YAML 1.1\n---\n{ "${key}\\L": bar }\n`;
+	const options = {
+		parser: 'yaml',
+		plugins: [pluginYAML],
+		yamlCollectionStyle: 'block' as const,
+	};
+
+	const output = await format(input, options);
+
+	expect(output).toBe(`%YAML 1.1\n---\n"${key}\\L": bar\n`);
+	await expect(format(output, options)).resolves.toBe(output);
+	expect(warn).not.toHaveBeenCalled();
+	expect(parseYAML(output)).toStrictEqual(parseYAML(input));
+});
+
 test.each(['!!omap', '!!pairs'])(
 	'quotes keys at the implicit key length limit in a `%s` flow sequence',
 	async (tag) => {
@@ -1173,7 +1301,7 @@ test.each([
 
 			expect(output).toBe(plain);
 			expect(warn).toHaveBeenCalledExactlyOnceWith(
-				'[prettier-plugin-yaml] Skipped YAML formatting options because an implicit key would exceed the 1,024-character limit'
+				'[prettier-plugin-yaml] Skipped YAML formatting options because an implicit key would exceed the 1024-character limit'
 			);
 			await expect(format(output, options)).resolves.toBe(output);
 		}
@@ -1196,7 +1324,7 @@ test('warns once when several keys would exceed the limit in flow style', async 
 
 	expect(output).toBe(plain);
 	expect(warn).toHaveBeenCalledExactlyOnceWith(
-		'[prettier-plugin-yaml] Skipped YAML formatting options in `foo.yaml` because an implicit key would exceed the 1,024-character limit'
+		'[prettier-plugin-yaml] Skipped YAML formatting options in `foo.yaml` because an implicit key would exceed the 1024-character limit'
 	);
 	await expect(format(output, options)).resolves.toBe(output);
 });
@@ -1344,6 +1472,77 @@ test('applies YAML options to Markdown front matter', async () => {
 	expect(output).toBe('---\nfoo:\n  - "bar"\n  - "baz"\n---\n\n# Heading\n');
 	await expect(format(output, options)).resolves.toBe(output);
 });
+
+test('keeps the colon outside a quoted key’s comment in a Vue script', async () => {
+	const opening = '<script lang="yaml">\n';
+	const closing = '</script>\n';
+	const input = '? "  foo\\nbar" # Comment 1\n  # Comment 2\n';
+	const options = { parser: 'vue' as const, plugins: [pluginYAML] };
+
+	const output = await format(opening + input + closing, options);
+
+	expect(output).toBe(
+		`${opening}? "  foo\\nbar" # Comment 1  Comment 2\n${closing}`
+	);
+	await expect(format(output, options)).resolves.toBe(output);
+	expect(
+		parseYAML(output.slice(opening.length, -closing.length))
+	).toStrictEqual(parseYAML(input));
+});
+
+test.each([
+	{ parser: 'html', vueIndentScriptAndStyle: false },
+	{ parser: 'vue', vueIndentScriptAndStyle: true },
+])(
+	'quotes strings with leading spaces in indented YAML scripts in `$parser`',
+	async ({ parser, vueIndentScriptAndStyle }) => {
+		const opening = '<script lang="yaml">\n';
+		const closing = '</script>\n';
+		const input = 'foo: |2-\n    baz\n  qux\n';
+		const options = {
+			parser,
+			plugins: [pluginYAML],
+			vueIndentScriptAndStyle,
+		};
+
+		const output = await format(opening + input + closing, options);
+
+		expect(output).toBe(`${opening}  foo: "  baz\\nqux"\n${closing}`);
+		await expect(format(output, options)).resolves.toBe(output);
+		expect(
+			parseYAML(output.slice(opening.length, -closing.length))
+		).toStrictEqual(parseYAML(input));
+	}
+);
+
+test.each([
+	{
+		input: 'foo:\n  bar: "  baz\\nqux"\n',
+		output: 'foo:\n    bar: "  baz\\nqux"\n',
+	},
+	{
+		input: 'foo: "  baz\\nqux"\n',
+		output: 'foo: |2-\n    baz\n  qux\n',
+	},
+])(
+	'preserves leading spaces in YAML front matter at wider indentation',
+	async ({ input, output: expectedOutput }) => {
+		const delimiter = '---\n';
+		const options = {
+			parser: 'markdown' as const,
+			plugins: [pluginYAML],
+			tabWidth: 4,
+		};
+
+		const output = await format(delimiter + input + delimiter, options);
+
+		expect(output).toBe(delimiter + expectedOutput + delimiter);
+		await expect(format(output, options)).resolves.toBe(output);
+		expect(
+			parseYAML(output.slice(delimiter.length, -delimiter.length))
+		).toStrictEqual(parseYAML(input));
+	}
+);
 
 test('preserves final line breaks in YAML embedded in Vue', async () => {
 	const opening = '<script lang="yaml">\n';
@@ -2294,6 +2493,24 @@ test('keeps quotes when a line in a multi-line string ends with a colon', async 
 
 test.each([
 	{
+		context: 'a key’s leading `U+FEFF` when all values are omitted',
+		input: '{ \uFEFFfoo, foo }\n',
+		options: { yamlCollectionStyle: 'block' },
+		output: '"\uFEFFfoo":\nfoo:\n',
+	},
+	{
+		context: 'distinct keys after a flow mapping becomes a block mapping',
+		input: '{ \uFEFFfoo: bar, foo: baz }\n',
+		options: { yamlCollectionStyle: 'block' },
+		output: '"\uFEFFfoo": bar\nfoo: baz\n',
+	},
+	{
+		context: 'a key’s leading `U+FEFF` when a comment forces block style',
+		input: '{ \uFEFFfoo: bar, # Comment\n  baz: qux }\n',
+		options: { yamlCollectionStyle: 'flow' },
+		output: '"\uFEFFfoo": bar # Comment\nbaz: qux\n',
+	},
+	{
 		context: 'a root string followed by a comment',
 		input: '"\\n"\n# Comment\n',
 		options: {},
@@ -2391,6 +2608,24 @@ test.each([
 		input: '"foo\\nbar"\n---\n[]\n# Comment\n---\nbaz: 1\n',
 		options: {},
 		output: 'foo\n\nbar\n---\n[]\n...\n# Comment\n---\nbaz: 1\n',
+	},
+	{
+		context: 'YAML 1.1 line and paragraph separators in keys and values',
+		input: '%YAML 1.1\n---\n"foo\\u2028bar": "baz\\u2029#qux"\n',
+		options: {},
+		output: '%YAML 1.1\n---\n"foo\\Lbar": "baz\\P#qux"\n',
+	},
+	{
+		context: 'line separators as the YAML version changes',
+		input: '%YAML 1.1\n---\nfoo: "bar\\Lbaz"\n---\nbar: "baz\\Pqux"\n...\n%YAML 1.2\n---\nfoo: "bar\\Lbaz"\n',
+		options: { singleQuote: true },
+		output: '%YAML 1.1\n---\nfoo: "bar\\Lbaz"\n...\n%YAML 1.1\n---\nbar: "baz\\Pqux"\n...\n%YAML 1.2\n---\nfoo: bar\u2028baz\n',
+	},
+	{
+		context: 'YAML 1.1 line separators with literal block style',
+		input: '%YAML 1.1\n---\nfoo: "bar\\u2028baz\\nqux"\n',
+		options: { yamlBlockStyle: 'literal' },
+		output: '%YAML 1.1\n---\nfoo: "bar\\Lbaz\\nqux"\n',
 	},
 	{
 		context: 'the YAML 1.2 schema after an unused tag directive',
@@ -2621,6 +2856,19 @@ test.each([
 		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
 	}
 );
+
+test('leaves `U+FEFF` unquoted in sets, flow keys, values, and the middle of keys', async () => {
+	const options = { parser: 'yaml', plugins: [pluginYAML] };
+	const set = '!!set\n? \uFEFFfoo\n? bar\n';
+	const flow = '{ \uFEFFfoo: bar }\n';
+	const value = 'foo: \uFEFFbar\n';
+	const key = 'foo\uFEFFbar: baz\n';
+
+	await expect(format(set, options)).resolves.toBe(set);
+	await expect(format(flow, options)).resolves.toBe(flow);
+	await expect(format(value, options)).resolves.toBe(value);
+	await expect(format(key, options)).resolves.toBe(key);
+});
 
 test('leaves single-line plain values and literal blocks with `U+FEFF` unchanged', async () => {
 	const options = { parser: 'yaml' as const, plugins: [pluginYAML] };
@@ -3184,6 +3432,121 @@ test.each([
 	'keeps double quotes for control characters beside a line break',
 	async ({ input, output: expectedOutput }) => {
 		const options = { parser: 'yaml' as const, plugins: [pluginYAML] };
+
+		const output = await format(input, options);
+
+		expect(output).toBe(expectedOutput);
+		await expect(format(output, options)).resolves.toBe(output);
+		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
+	}
+);
+
+test.each([
+	{
+		input: '|2-\n   foo\\bar\n',
+		options: { singleQuote: true },
+		output: "' foo\\bar'\n",
+	},
+	{
+		input: '|2-\n   foo\uFEFF\\bar\n',
+		options: { singleQuote: true },
+		output: '" foo\uFEFF\\\\bar"\n',
+	},
+	{
+		input: '|2\n   foo\n',
+		options: {},
+		output: '" foo\\n"\n',
+	},
+	{
+		input: '|2\n   foo\n  bar\n',
+		options: { yamlBlockStyle: 'folded' },
+		output: '" foo\\nbar\\n"\n',
+	},
+	{
+		input: 'foo:\n  bar: "  baz\\nqux"\n',
+		options: { tabWidth: 1 },
+		output: 'foo:\n bar: "  baz\\nqux"\n',
+	},
+	{
+		input: 'foo:\n  bar: |2-\n      baz\n',
+		options: { tabWidth: 4 },
+		output: 'foo:\n    bar: "  baz"\n',
+	},
+	{
+		input: 'foo:\n  bar: |2-\n      baz\n    qux\n',
+		options: { tabWidth: 4, yamlBlockStyle: 'folded' },
+		output: 'foo:\n    bar: "  baz\\nqux"\n',
+	},
+	{
+		input: 'foo:\n  - "\\n baz\\nqux"\n',
+		options: { tabWidth: 4, yamlBlockStyle: 'literal' },
+		output: 'foo:\n    - "\\n baz\\nqux"\n',
+	},
+] as const)(
+	'quotes strings when block indentation would change their leading spaces',
+	async ({ input, options, output: expectedOutput }) => {
+		const formatOptions = {
+			parser: 'yaml' as const,
+			plugins: [pluginYAML],
+			...options,
+		};
+
+		const output = await format(input, formatOptions);
+
+		expect(output).toBe(expectedOutput);
+		await expect(format(output, formatOptions)).resolves.toBe(output);
+		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
+	}
+);
+
+test.each([
+	{
+		input: 'foo: "  baz\\nqux"\n',
+		output: 'foo: |2-\n    baz\n  qux\n',
+	},
+	{
+		input: '- "  baz\\nqux"\n',
+		output: '- |2-\n    baz\n  qux\n',
+	},
+	{
+		input: 'foo:\n  bar: "baz\\n  qux"\n',
+		output: 'foo:\n    bar: |-\n        baz\n          qux\n',
+	},
+])(
+	'uses block style when wider indentation preserves leading spaces',
+	async ({ input, output: expectedOutput }) => {
+		const options = {
+			parser: 'yaml' as const,
+			plugins: [pluginYAML],
+			tabWidth: 4,
+		};
+
+		const output = await format(input, options);
+
+		expect(output).toBe(expectedOutput);
+		await expect(format(output, options)).resolves.toBe(output);
+		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
+	}
+);
+
+test.each([
+	{
+		input: 'foo:\n  bar: ["  baz\\nqux"]\n',
+		output: "foo:\n    bar: [\n            '  baz\n\n            qux',\n        ]\n",
+	},
+	{
+		input: 'foo:\n  bar: "  baz\\\\qux"\n',
+		output: "foo:\n    bar: '  baz\\qux'\n",
+	},
+])(
+	'honors `singleQuote` for leading spaces in flow and single-line strings',
+	async ({ input, output: expectedOutput }) => {
+		const options = {
+			parser: 'yaml' as const,
+			plugins: [pluginYAML],
+			singleQuote: true,
+			tabWidth: 4,
+		};
 
 		const output = await format(input, options);
 

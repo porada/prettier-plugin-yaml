@@ -34,9 +34,9 @@ const JSON_CONFIG_PATH = /(?:[/\\]|^)\.(?:lintstaged|prettier|stylelint)rc$/;
 // don’t force double quotes.
 const LINE_EDGE_WHITESPACE = /[^\S\t\n ]\n|\n[^\S\t\n ]/;
 
-// In a flow sequence, the colon must fall within 1,024 characters of the start
-// of an implicit key.
-const MAX_FLOW_KEY_LENGTH = 1024;
+// In block mappings and flow sequences, count from the start of the implicit
+// key to its colon.
+const MAX_IMPLICIT_KEY_LENGTH = 1024;
 
 // Prettier’s JSON parser accepts comments between a sign and the digits.
 const NUMBER_PREFIX = /^(?:[+-]|\.?\d)/;
@@ -220,7 +220,6 @@ export default function preprocessYAML(
 	}
 
 	const quoteNull = valuePattern?.test('null') ?? false;
-	let hasFlowPairs = false;
 	let needsBoundary = false;
 
 	// Prettier trims front matter. Switching to block style can remove the
@@ -258,12 +257,6 @@ export default function preprocessYAML(
 		},
 		Pair(index, pair, path) {
 			const collection = path.at(-1);
-
-			// In `!!pairs` and `!!omap`, pairs sit directly in a sequence.
-			if (isSeq(collection) && collection.flow) {
-				hasFlowPairs = true;
-			}
-
 			const key = pair.key as Node;
 			const aliasKey = isAlias(key);
 			const emptyAliasValue = aliasKey && isEmptyScalar(pair.value);
@@ -378,6 +371,23 @@ export default function preprocessYAML(
 				return;
 			}
 
+			const isInFlowCollection = path.some(
+				(ancestor) => isCollection(ancestor) && ancestor.flow
+			);
+
+			// Block style can move `U+FEFF` to the start of the document, where
+			// the parser drops it as a byte order mark.
+			if (
+				isKey &&
+				type === PLAIN &&
+				value.startsWith('\uFEFF') &&
+				!isInFlowCollection &&
+				!isYAMLSet(path.at(-2))
+			) {
+				node.type = QUOTE_DOUBLE;
+				return;
+			}
+
 			sourceTypes.set(node, type);
 
 			// In YAML 1.1, a plain `<<` key can merge mappings even if tagged.
@@ -394,19 +404,31 @@ export default function preprocessYAML(
 				return;
 			}
 
-			const isInFlowCollection = path.some(
-				(ancestor) => isCollection(ancestor) && ancestor.flow
-			);
+			const requiresQuotes = QUOTED_ONLY_CHARACTERS.test(value);
+
+			// Leading spaces require an explicit block indentation indicator.
+			// At the root, `yaml` can count a content space as indentation.
+			// Prettier can move the parent without reindenting the block.
+			const protectLeadingSpaces =
+				(isBlock || multiline) &&
+				/^\n* /u.test(value) &&
+				(key === null ||
+					(embedded && !inMarkdown) ||
+					(options.tabWidth !== 2 &&
+						path.filter(isCollection).length > 1));
 
 			// Prettier can add blank lines or trim whitespace in block keys.
 			// Protect the last value in both front matter and fenced code
 			// because the YAML parser can’t tell them apart.
-			if (
+			const protectTrailingWhitespace =
 				(node === lastValue || isKey) &&
-				!isInFlowCollection &&
 				hasTrailingWhitespace &&
 				(type === QUOTE_DOUBLE || type === QUOTE_SINGLE) &&
-				(isKey || !yamlBlockStyle)
+				(isKey || !yamlBlockStyle);
+
+			if (
+				!isInFlowCollection &&
+				(protectLeadingSpaces || protectTrailingWhitespace)
 			) {
 				// With `proseWrap: 'preserve'`, Prettier can drop the `?` and
 				// put the colon inside the last comment line.
@@ -418,7 +440,9 @@ export default function preprocessYAML(
 					node.comment = node.comment.replaceAll('\n', ' ');
 				}
 
-				node.type = QUOTE_DOUBLE;
+				// Let the writer choose how to quote single-line strings so it
+				// makes the same choice on the next pass.
+				node.type = multiline || requiresQuotes ? QUOTE_DOUBLE : PLAIN;
 				return;
 			}
 
@@ -428,8 +452,6 @@ export default function preprocessYAML(
 
 			// For values outside flow collections, `yamlBlockStyle` overrides
 			// the whitespace check. Required quotes take precedence over both.
-			const requiresQuotes = QUOTED_ONLY_CHARACTERS.test(value);
-
 			if (
 				!isKey &&
 				yamlBlockStyle &&
@@ -505,11 +527,13 @@ export default function preprocessYAML(
 		)
 		.join('');
 
-	// The writer can turn an explicit or braced entry into an implicit pair.
-	// Escapes, tags, and anchors count toward the key length limit.
+	// Let the parser measure long keys. After an empty value, line breaks and
+	// indentation can count toward the next key’s length.
 	if (
-		hasFlowPairs &&
-		output.length > MAX_FLOW_KEY_LENGTH &&
+		output.length > MAX_IMPLICIT_KEY_LENGTH &&
+		output
+			.split('\n')
+			.some((line) => line.length > MAX_IMPLICIT_KEY_LENGTH) &&
 		parseAllDocuments(output, { uniqueKeys: false }).some(({ errors }) =>
 			errors.some(({ code }) => code === 'KEY_OVER_1024_CHARS')
 		)
@@ -518,7 +542,7 @@ export default function preprocessYAML(
 
 		/* oxlint-disable-next-line eslint/no-console */
 		console.warn(
-			`[prettier-plugin-yaml] Skipped YAML formatting options${location} because an implicit key would exceed the 1,024-character limit`
+			`[prettier-plugin-yaml] Skipped YAML formatting options${location} because an implicit key would exceed the ${MAX_IMPLICIT_KEY_LENGTH}-character limit`
 		);
 		return text;
 	}
@@ -676,6 +700,19 @@ function keepReadableStyle(
 	sourceTypes: Map<Scalar, Scalar.Type | undefined>
 ): TagStringifier {
 	return (item, ctx, onComment, onChompKeep) => {
+		// In YAML 1.1, even quoted line and paragraph separators are line
+		// breaks unless escaped.
+		if (
+			ctx.doc.directives!.yaml.version === '1.1' &&
+			typeof item.value === 'string' &&
+			/[\u2028\u2029]/.test(item.value)
+		) {
+			item.type = Scalar.QUOTE_DOUBLE;
+			return stringify(item, ctx, onComment, onChompKeep)
+				.replaceAll('\u2028', String.raw`\L`)
+				.replaceAll('\u2029', String.raw`\P`);
+		}
+
 		if (!sourceTypes.has(item) || sourceTypes.get(item) === item.type) {
 			return stringify(item, ctx, onComment, onChompKeep);
 		}

@@ -20,7 +20,7 @@ In these cases, the plugin substitutes the YAML printer’s output only when the
 
 Use the [library comparisons](../AGENTS.md#review-formatting-behavior) to identify which step caused a change. The plugin sets `lineWidth: 0` to keep `yaml` from wrapping strings.
 
-- Prettier trims whitespace from both ends of **front matter** before parsing the YAML. If the plugin removes quotes there, the next pass can change a key or value. For example, a final `"true\u00A0"` can become the boolean `true`. A final block scalar can lose spaces, tabs, or line breaks.
+- Prettier trims whitespace from both ends of **front matter** before parsing the YAML. If the plugin removes quotes there, the next pass can change a key or value. For example, a final `"true\u00A0"` can become the boolean `true`. Prettier also trims **Vue custom blocks** such as `<i18n lang="yaml">` before parsing. In either context, a final block scalar can lose trailing spaces, tabs, or line breaks, including on the next pass after a quoted value becomes a block.
 - During **serialization**, `yaml` can rewrite unresolved `!!bool` or `!!null` strings or move a comment on a later pass. If `yaml` alone reproduces a data change, the next pass applies the options to that new data. For example, `yaml` writes `!!str {}` as the string `undefined`, which `yamlQuoteValues` then quotes.
 - During **printing**, plain Prettier can add line breaks to block scalars. The exclusion requires valid, data-preserving intermediate YAML consistent with the enabled options.
 
@@ -97,11 +97,13 @@ Quoting options leave alias nodes intact.
 
 #### Implicit Key Length
 
-In block mappings and single pairs inside flow sequences, `yaml` requires the colon to fall within 1,024 characters of an implicit key’s start. In a block mapping, the plugin silently keeps a plain string key without a tag or anchor unquoted if adding quotes would exceed that limit. This can happen with a key of 1,023 or 1,024 characters even when a quoting option matches it.
+In block mappings and single pairs inside flow sequences, `yaml` requires the colon to fall within 1,024 characters of an implicit key’s start. After an empty value, `yaml` can count the line break and indentation before the next key toward the limit.
 
-When `yaml` writes an explicit key, Prettier can drop the `?` marker, leaving an implicit key that exceeds the limit and fails to parse on the next pass. This can happen with tags, anchors, non-string keys, quoted multi-line keys whose line breaks become escapes, or a long key followed by a newly written `null` value.
+In a block mapping, the plugin silently keeps a plain string key without a tag or anchor unquoted if the quotes alone would exceed that limit. This can happen with a key of 1,023 or 1,024 characters even when a quoting option matches it. [Quoting a leading `U+FEFF` and escaping YAML 1.1 line and paragraph separators](#scalar-styles) take precedence.
 
-In flow-style `!!pairs` and `!!omap` sequences, quoting a key, adding a missing value, or rewriting a braced or explicit pair can push it past that limit. The plugin then discards its own edits to the entire stream and passes the input it received after any earlier preprocessing to Prettier. It warns once and includes the file path when available. Each fenced YAML block is a separate stream.
+If the YAML writer produces an overlong implicit key, the plugin discards its edits to the entire stream and passes the input it received after any earlier preprocessing to Prettier. This can happen when quoting a key, converting a flow mapping to block style, or rewriting a braced pair in a flow-style `!!pairs` or `!!omap` sequence. The plugin warns once and includes the file path when available. Each fenced YAML block is a separate stream.
+
+The check covers the YAML the plugin passes to Prettier. Prettier can still push a key past the limit by dropping an explicit key’s `?` marker, widening indentation, or writing CRLF line breaks. The result can fail to parse on the next pass. For example, escaping a YAML 1.1 separator can lengthen a key enough for `yaml` to make it explicit. Prettier can then make it implicit again.
 
 Prettier can drop an empty value’s colon or a tag or anchor inside braces. If the keys then fit, the next pass can apply the plugin’s options.
 
@@ -125,17 +127,27 @@ Prettier checks pragmas with the built-in YAML predicates. A pragma recognized o
 
 ### Scalar Styles
 
+In YAML 1.1, the plugin writes `U+2028` and `U+2029` in string keys and values as `\L` and `\P` inside double quotes, even with `yamlBlockStyle` set. YAML 1.1 treats these characters as line breaks. Writing them literally can split a plain scalar or turn part of it into a comment.
+
 When the plugin restyles a string as a block scalar, `yaml` can combine several lines of comments into one comment on the block header.
 
 Default quote removal requests plain style. `yamlBlockStyle` requests folded or literal style for multi-line string values outside flow collections, subject to value quoting. The plugin checks the style of each enclosing collection after applying [`yamlCollectionStyle`](#collections). In a sequence tagged `!!pairs` or `!!omap`, `yaml` resolves an entry such as `- { a: b }` to a pair, leaving no flow mapping around `b`. String mapping keys follow the key quoting options, which request plain or double-quoted style even for folded or literal keys.
 
-If a string key or value contains `U+FEFF`, `U+FFFE`, or `U+FFFF`, the plugin never changes it to plain or block style. Even with `singleQuote: true`, it requests double quotes for a block scalar in a collection written in flow style and for a plain or single-quoted scalar whose parsed value contains a line break. Otherwise, it keeps the source style, so a plain scalar that spans several lines but folds to one stays plain. Options that request double quotes still apply. The final quote style can change when `yaml` or Prettier prints the string.
+If a string key or value contains `U+FEFF`, `U+FFFE`, or `U+FFFF`, the plugin never changes it to plain or block style. Even with `singleQuote: true`, it requests double quotes for a block scalar in a collection written in flow style and for a plain or single-quoted scalar whose parsed value contains a line break. It also requests double quotes for a plain key that starts with `U+FEFF` in a block mapping other than a `!!set`. Otherwise, it keeps the source style unless a quoting option or the leading space rule below takes precedence. For example, a plain scalar that spans several lines but folds to one normally stays plain. The final quote style can change when `yaml` or Prettier prints the string.
 
-In scalar content, YAML allows a raw `U+FEFF` only inside quotes. Converting a flow mapping to block style can put an unquoted key’s leading `U+FEFF` at the start of the document. The parser then treats it as a byte order mark and drops it from the key. `U+FFFE` and `U+FFFF` fall outside YAML’s printable character set. Writing either character unescaped, even inside quotes, is a fault in `yaml`.
+In scalar content, YAML allows a raw `U+FEFF` only inside quotes. Converting a flow mapping to block style can put that character at the start of the document, where the parser drops it as a byte order mark. `U+FFFE` and `U+FFFF` fall outside YAML’s printable character set. Writing either character unescaped, even inside quotes, is a fault in `yaml`.
 
-For string keys and values that contain none of these three characters, the plugin requests double quotes if a line feed (`\n`) in the parsed value immediately precedes or follows a whitespace character. Here, whitespace means any character JavaScript’s `trim()` removes except an ASCII space, a tab (`\t`), or another line feed. Outside flow collections, the plugin keeps the source style of block scalars and honors `yamlBlockStyle` for values. Options that request double quotes take precedence.
+For string keys and values that contain none of these three characters, the plugin requests double quotes if a line feed (`\n`) in the parsed value immediately precedes or follows a whitespace character. Here, whitespace means any character JavaScript’s `trim()` removes except an ASCII space, a tab (`\t`), or another line feed. Outside flow collections, the plugin keeps the source style of block scalars and honors `yamlBlockStyle` for values unless a quoting option or the leading space rule below takes precedence.
 
-Outside flow collections in the output, the plugin requests double quotes for quoted multi-line string keys with trailing blank lines, spaces, or tabs. Prettier can add blank lines or trim whitespace when it prints these keys as block scalars. With `proseWrap: 'preserve'`, this safeguard also joins the key’s comment lines to keep the [colon out of the comment](#collections). If a quoting option already requires double quotes for the key, the plugin skips this safeguard and leaves the comment lines separate.
+Leading spaces can require an explicit block indentation indicator. At the document root, `yaml` can count a leading space as indentation. Prettier can also move an enclosing collection without adjusting the block’s indentation. Outside flow collections, the plugin uses quotes even with an explicit `yamlBlockStyle` when a multi-line string or existing block scalar starts with a space, possibly after initial line feeds, and any of these conditions holds.
+
+- The string is the document root.
+- The string is inside two or more collections and `tabWidth` differs from `2`.
+- The YAML is embedded outside Markdown.
+
+In these cases, the plugin requests double quotes for multi-line strings and strings containing `U+FEFF`, `U+FFFE`, or `U+FFFF`. For other blocks that parse as a single line, the leading space still requires quotes, but the writer can choose the same style as on the next pass.
+
+Outside flow collections in the output, the plugin requests double quotes for quoted multi-line string keys with trailing blank lines, spaces, or tabs. Prettier can add blank lines or trim whitespace when it prints these keys as block scalars. With `proseWrap: 'preserve'`, both the leading and trailing whitespace safeguards join the key’s comment lines to keep the [colon out of the comment](#collections). If a quoting option already requires double quotes for the key, the plugin skips both safeguards and leaves the comment lines separate.
 
 The same quoting rule applies to a quoted multi-line string value at the end of an embedded YAML stream unless an explicit `yamlBlockStyle` takes precedence. This keeps Prettier from trimming trailing whitespace on the next pass through front matter. The YAML parser can’t distinguish front matter from fenced code, so the rule applies to both.
 
