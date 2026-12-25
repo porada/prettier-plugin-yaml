@@ -22,7 +22,7 @@ Use the [library comparisons](../AGENTS.md#review-formatting-behavior) to identi
 
 - Prettier trims whitespace from both ends of **front matter** before parsing the YAML. If the plugin removes quotes there, the next pass can change a key or value. For example, a final `"true\u00A0"` can become the boolean `true`. Prettier also trims **Vue custom blocks** such as `<i18n lang="yaml">` before parsing. In either context, a final block scalar can lose trailing spaces, tabs, or line breaks, including on the next pass after a quoted value becomes a block.
 - During **serialization**, `yaml` can rewrite unresolved `!!bool` or `!!null` strings or move a comment on a later pass. If `yaml` alone reproduces a data change, the next pass applies the options to that new data. For example, `yaml` writes `!!str {}` as the string `undefined`, which `yamlQuoteValues` then quotes.
-- During **printing**, plain Prettier can add line breaks to block scalars. The exclusion requires valid, data-preserving intermediate YAML consistent with the enabled options.
+- During **printing**, plain Prettier can add line breaks to block scalars. When `yaml` writes a double-quoted string, it can escape a space just before `\n`. With `proseWrap: 'always'`, Prettier can drop that space when it wraps the string. The exclusion requires valid, data-preserving intermediate YAML consistent with the enabled options.
 
 ### Collections
 
@@ -137,7 +137,9 @@ If a string key or value contains `U+FEFF`, `U+FFFE`, or `U+FFFF`, the plugin ne
 
 In scalar content, YAML allows a raw `U+FEFF` only inside quotes. Converting a flow mapping to block style can put that character at the start of the document, where the parser drops it as a byte order mark. `U+FFFE` and `U+FFFF` fall outside YAML’s printable character set. Writing either character unescaped, even inside quotes, is a fault in `yaml`.
 
-For string keys and values that contain none of these three characters, the plugin requests double quotes if a line feed (`\n`) in the parsed value immediately precedes or follows a whitespace character. Here, whitespace means any character JavaScript’s `trim()` removes except an ASCII space, a tab (`\t`), or another line feed. Outside flow collections, the plugin keeps the source style of block scalars and honors `yamlBlockStyle` for values unless a quoting option or the leading space rule below takes precedence.
+For string keys and values that contain none of these three characters, the plugin requests double quotes if a line feed (`\n`) in the parsed value immediately precedes or follows a whitespace character. Here, whitespace means any character JavaScript’s `trim()` removes except an ASCII space, a tab (`\t`), or another line feed.
+
+When `yaml` attaches a header comment to an empty block scalar, the plugin requests double quotes. Without quotes, `yaml` can write the comment as content, changing a string or making a `!!binary` scalar unreadable. A bare `#` at the end of the header can disappear because `yaml` doesn’t attach it. For other block scalars outside flow collections, the plugin keeps the source style and honors `yamlBlockStyle` for values unless a quoting option or the leading space rule below takes precedence.
 
 Leading spaces can require an explicit block indentation indicator. At the document root, `yaml` can count a leading space as indentation. Prettier can also move an enclosing collection without adjusting the block’s indentation. Outside flow collections, the plugin uses quotes even with an explicit `yamlBlockStyle` when a multi-line string or existing block scalar starts with a space, possibly after initial line feeds, and any of these conditions holds.
 

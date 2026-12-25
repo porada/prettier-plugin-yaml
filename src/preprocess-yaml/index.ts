@@ -330,6 +330,17 @@ export default function preprocessYAML(
 			const isKey = key === 'key';
 			const pattern = isKey ? keyPattern : valuePattern;
 
+			// The writer can move an empty block’s header comment onto the next
+			// line, where it becomes part of the value.
+			if (
+				isBlock &&
+				node.comment &&
+				(value === '' || isEmptyScalar(node))
+			) {
+				node.type = QUOTE_DOUBLE;
+				return;
+			}
+
 			if (!isString) {
 				// Quoting an untagged YAML 1.1 merge key would turn the merge
 				// symbol into a string. A `!!set` requires null values even

@@ -2511,6 +2511,36 @@ test.each([
 		output: '"\uFEFFfoo": bar # Comment\nbaz: qux\n',
 	},
 	{
+		context: 'header comments on empty and non-empty block values',
+		input: 'foo: !!int > # Comment 1\nbar: | # Comment 2\n  baz\n',
+		options: {},
+		output: 'foo: !!int "" # Comment 1\nbar: | # Comment 2\n  baz\n',
+	},
+	{
+		context: 'header comments on empty and non-empty `!!binary` blocks',
+		input: 'foo: !!binary |+ # Comment 1\n\nbar: !!binary > # Comment 2\n  Zm9v\n',
+		options: {},
+		output: 'foo: !!binary "" # Comment 1\nbar: !!binary >- # Comment 2\n  Zm9v\n',
+	},
+	{
+		context: 'a header comment on an empty `!!binary` key',
+		input: '? !!binary | # Comment\n',
+		options: {},
+		output: '? !!binary "" # Comment\n',
+	},
+	{
+		context: 'empty block strings with and without header comments',
+		input: '- !!float | # Comment 1\n- > # Comment 2\n- >\n',
+		options: {},
+		output: '- !!float "" # Comment 1\n- "" # Comment 2\n- >\n',
+	},
+	{
+		context: 'a header comment on an empty YAML 1.1 `!!timestamp` block',
+		input: '%YAML 1.1\n---\n!!timestamp | # Comment\n',
+		options: { yamlBlockStyle: 'folded' },
+		output: '%YAML 1.1\n---\n!!timestamp "" # Comment\n',
+	},
+	{
 		context: 'a root string followed by a comment',
 		input: '"\\n"\n# Comment\n',
 		options: {},
