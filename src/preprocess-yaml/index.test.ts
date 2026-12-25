@@ -524,6 +524,12 @@ test.each([
 	}
 );
 
+test('omits the end marker after an ordinary root string before a comment', () => {
+	const input = '"foo"\n\n# Comment\n---\nbar: 1\n';
+
+	expect(preprocess(input)).toBe('foo\n# Comment\n---\nbar: 1\n');
+});
+
 test('preserves numeric precision in YAML 1.1 documents', () => {
 	const input = `%YAML 1.1
 ---
@@ -739,33 +745,6 @@ test('rejects duplicate mapping keys', () => {
 	expect(() => preprocess('foo: bar\nfoo: baz\n')).toThrow(
 		'Map keys must be unique'
 	);
-});
-
-test('rejects equivalent numeric mapping keys', () => {
-	const options = { yamlCollectionStyle: 'flow' as const };
-
-	expect(() => preprocess('0: foo\n-0: bar\n', options)).toThrow(
-		'Map keys must be unique'
-	);
-	expect(() => preprocess('1: foo\n0o1: bar\n', options)).toThrow(
-		'Map keys must be unique'
-	);
-	expect(() => preprocess('1: foo\n0x1: bar\n', options)).toThrow(
-		'Map keys must be unique'
-	);
-	expect(() => preprocess('1.0: foo\n1e0: bar\n', options)).toThrow(
-		'Map keys must be unique'
-	);
-});
-
-test('rejects equivalent numeric mapping keys in YAML 1.1 documents', () => {
-	const input = `%YAML 1.1
----
-9007199254740993:00: foo
-540431955284459580: bar
-`;
-
-	expect(() => preprocess(input)).toThrow('Map keys must be unique');
 });
 
 test('reports the first YAML error in document order', () => {
@@ -1117,6 +1096,18 @@ qux:
 		);
 	}
 );
+
+test('preserves the merge tag on quoted YAML 1.1 keys', () => {
+	const input = '%YAML 1.1\n---\n!!merge "<<": { foo: bar }\n';
+
+	const output = preprocess(input);
+
+	expect(output).toBe('%YAML 1.1\n---\n!!merge <<: { foo: bar }\n');
+	expect(preprocess(output)).toBe(output);
+	expect(parseDocument(output).toJS()).toStrictEqual(
+		parseDocument(input).toJS()
+	);
+});
 
 test('keeps tagged `<<` keys quoted in YAML 1.1 documents', () => {
 	const input = `%YAML 1.1

@@ -45,8 +45,8 @@ const NUMBER_PREFIX = /^(?:[+-]|\.?\d)/;
 // forbids them in plain and block scalars.
 const QUOTED_ONLY_CHARACTERS = /[\uFEFF\uFFFE\uFFFF]/;
 
-// Read every scalar as a string with the failsafe schema. The `yaml` writer
-// already quotes strings that would otherwise resolve to a different type.
+// Read scalars as strings. The `yaml` writer quotes strings that would change
+// type, except for `<<` keys that YAML 1.1 can treat as merges.
 const READ_BACK_OPTIONS = { schema: 'failsafe' } as const;
 
 const STABLE_JSON_DECIMAL = /^-?(?:0|[1-9]\d*)(?:\.\d*[1-9])?$/;

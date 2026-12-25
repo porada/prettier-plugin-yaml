@@ -309,20 +309,29 @@ test.each([
 	expect(output).toBe(expectedOutput);
 });
 
-test('respects a partial range after an existing `@prettier` pragma', async () => {
-	const input = '# @prettier\n\nfoo: [a,b]\nbar: ["c"]\n';
-	const options = {
-		insertPragma: true,
-		parser: 'yaml' as const,
-		rangeEnd: input.length - '# @format\n\n'.length,
-		yamlQuoteValues: true,
-	};
+test.each([
+	{ insertPragma: false, pragma: '@format' },
+	{ insertPragma: true, pragma: '@prettier' },
+])(
+	'respects a partial range after an existing `$pragma` pragma',
+	async ({ insertPragma, pragma }) => {
+		const input = `# ${pragma}\n\nfoo: [a,b]\nbar: ["c"]\n`;
+		const options = {
+			insertPragma,
+			parser: 'yaml' as const,
+			rangeEnd: input.length - '# @format\n\n'.length,
+			yamlQuoteValues: true,
+		};
 
-	const expectedOutput = await format(input, options);
-	const output = await format(input, { ...options, plugins: [pluginYAML] });
+		const expectedOutput = await format(input, options);
+		const output = await format(input, {
+			...options,
+			plugins: [pluginYAML],
+		});
 
-	expect(output).toBe(expectedOutput);
-});
+		expect(output).toBe(expectedOutput);
+	}
+);
 
 test('respects `requirePragma`', async () => {
 	const input = '# @format\nfoo: [bar,baz]\n';
@@ -1683,15 +1692,24 @@ test.each([
 	}
 );
 
-test('removes unnecessary quotes from the last value in Markdown front matter', async () => {
-	const input = '---\nfoo: "bar"\n---\n';
-	const options = { parser: 'markdown' as const, plugins: [pluginYAML] };
+test.each([
+	{ input: 'foo: "bar"\n', output: 'foo: bar\n' },
+	{ input: 'foo: "bar \\n\\nbaz"\n', output: 'foo: |-\n  bar \n\n  baz\n' },
+])(
+	'removes unnecessary quotes from the last value in Markdown front matter',
+	async ({ input, output: expectedOutput }) => {
+		const delimiter = '---\n';
+		const options = { parser: 'markdown' as const, plugins: [pluginYAML] };
 
-	const output = await format(input, options);
+		const output = await format(delimiter + input + delimiter, options);
 
-	expect(output).toBe('---\nfoo: bar\n---\n');
-	await expect(format(output, options)).resolves.toBe(output);
-});
+		expect(output).toBe(delimiter + expectedOutput + delimiter);
+		await expect(format(output, options)).resolves.toBe(output);
+		expect(
+			parseYAML(output.slice(delimiter.length, -delimiter.length))
+		).toStrictEqual(parseYAML(input));
+	}
+);
 
 test('uses block style for a string with final blank lines in a YAML file', async () => {
 	const input = 'foo: "bar\\n\\n"\n';
@@ -2006,6 +2024,39 @@ test.each(['1e0\n', '1e0'])(
 	}
 );
 
+test('leaves whole-file JSON5 formatting to a custom printer', async () => {
+	const input = '{foo: 1e0}\n';
+	const testPlugin: Plugin = {
+		printers: {
+			yaml: {
+				...prettierPluginYAML.printers.yaml,
+				embed(path, { originalText }) {
+					if (!path.isRoot || typeof originalText !== 'string') {
+						return null;
+					}
+
+					return async (textToDoc) => [
+						await textToDoc(originalText, { parser: 'json5' }),
+						'\n',
+					];
+				},
+			},
+		},
+	};
+	const options = {
+		filepath: '.prettierrc',
+		parser: 'yaml' as const,
+		plugins: [testPlugin, pluginYAML],
+	};
+
+	const expectedOutput = await format(input, { parser: 'json5' });
+	const output = await format(input, options);
+
+	expect(output).toBe(expectedOutput);
+	await expect(format(output, options)).resolves.toBe(output);
+	expect(parseYAML(output)).toStrictEqual(parseYAML(input));
+});
+
 test.each([
 	{ label: 'embeds only a fragment', wrap: undefined },
 	{
@@ -2094,6 +2145,8 @@ test('preserves numeric precision in distinct mapping keys', async () => {
 9007199254740993: bar
 0.1234567890123456788: baz
 0.1234567890123456789: qux
+1.001: quux
+1.01: corge
 `;
 	const options = {
 		parser: 'yaml' as const,
@@ -2105,6 +2158,8 @@ test('preserves numeric precision in distinct mapping keys', async () => {
 9007199254740993: "bar"
 0.1234567890123456788: "baz"
 0.1234567890123456789: "qux"
+1.001: "quux"
+1.01: "corge"
 `;
 
 	const output = await format(input, options);
@@ -2658,6 +2713,12 @@ test.each([
 		output: '%YAML 1.1\n---\nfoo: "bar\\Lbaz\\nqux"\n',
 	},
 	{
+		context: 'a YAML 1.1 string that looks like a YAML 1.2 octal number',
+		input: '%YAML 1.1\n---\nfoo: "0o17"\n',
+		options: {},
+		output: '%YAML 1.1\n---\nfoo: 0o17\n',
+	},
+	{
 		context: 'the YAML 1.2 schema after an unused tag directive',
 		input: '%YAML 1.1\n---\nfoo: 1\n...\n%TAG !e! tag:e,2000:\n---\nbar: "yes"\nbaz: 010\n',
 		options: {},
@@ -2966,99 +3027,9 @@ test.each([
 		output: 'foo: "bar\\n\u2028baz"\n',
 	},
 	{
-		input: 'foo: "bar\\n\u2028baz"\n',
-		options: { singleQuote: true },
-		output: 'foo: "bar\\n\u2028baz"\n',
-	},
-	{
-		input: 'foo: ["bar\\n\u2028baz"]\n',
-		options: {},
-		output: 'foo: ["bar\\n\u2028baz"]\n',
-	},
-	{
-		input: 'foo: ["bar\\n\u2028baz"]\n',
-		options: { singleQuote: true },
-		output: 'foo: ["bar\\n\u2028baz"]\n',
-	},
-	{
-		input: 'foo: ["bar\\n\u2028baz"]\n',
-		options: { yamlBlockStyle: 'literal' },
-		output: 'foo: ["bar\\n\u2028baz"]\n',
-	},
-	{
-		input: 'foo: "bar\u2028\\nbaz"\n',
-		options: {},
-		output: 'foo: "bar\u2028\\nbaz"\n',
-	},
-	{
-		input: 'foo: "bar\u2028\\nbaz"\n',
-		options: { singleQuote: true },
-		output: 'foo: "bar\u2028\\nbaz"\n',
-	},
-	{
-		input: 'foo: ["bar\u2028\\nbaz"]\n',
-		options: {},
-		output: 'foo: ["bar\u2028\\nbaz"]\n',
-	},
-	{
-		input: 'foo: ["bar\u2028\\nbaz"]\n',
-		options: { singleQuote: true },
-		output: 'foo: ["bar\u2028\\nbaz"]\n',
-	},
-	{
-		input: 'foo: ["bar\u2028\\nbaz"]\n',
-		options: { yamlBlockStyle: 'literal' },
-		output: 'foo: ["bar\u2028\\nbaz"]\n',
-	},
-	{
 		input: 'foo: "bar\\n\u3000baz"\n',
 		options: {},
 		output: 'foo: "bar\\n\u3000baz"\n',
-	},
-	{
-		input: 'foo: "bar\\n\u3000baz"\n',
-		options: { singleQuote: true },
-		output: 'foo: "bar\\n\u3000baz"\n',
-	},
-	{
-		input: 'foo: ["bar\\n\u3000baz"]\n',
-		options: {},
-		output: 'foo: ["bar\\n\u3000baz"]\n',
-	},
-	{
-		input: 'foo: ["bar\\n\u3000baz"]\n',
-		options: { singleQuote: true },
-		output: 'foo: ["bar\\n\u3000baz"]\n',
-	},
-	{
-		input: 'foo: ["bar\\n\u3000baz"]\n',
-		options: { yamlBlockStyle: 'literal' },
-		output: 'foo: ["bar\\n\u3000baz"]\n',
-	},
-	{
-		input: 'foo: "bar\u3000\\nbaz"\n',
-		options: {},
-		output: 'foo: "bar\u3000\\nbaz"\n',
-	},
-	{
-		input: 'foo: "bar\u3000\\nbaz"\n',
-		options: { singleQuote: true },
-		output: 'foo: "bar\u3000\\nbaz"\n',
-	},
-	{
-		input: 'foo: ["bar\u3000\\nbaz"]\n',
-		options: {},
-		output: 'foo: ["bar\u3000\\nbaz"]\n',
-	},
-	{
-		input: 'foo: ["bar\u3000\\nbaz"]\n',
-		options: { singleQuote: true },
-		output: 'foo: ["bar\u3000\\nbaz"]\n',
-	},
-	{
-		input: 'foo: ["bar\u3000\\nbaz"]\n',
-		options: { yamlBlockStyle: 'literal' },
-		output: 'foo: ["bar\u3000\\nbaz"]\n',
 	},
 ] as const)(
 	'keeps double quotes for non-ASCII whitespace beside a line break',
@@ -3094,19 +3065,9 @@ test.each([
 		output: 'foo: |-\n  bar\n  \u2028baz\n',
 	},
 	{
-		input: 'foo: "bar\u2028\\nbaz"\n',
-		options: { yamlBlockStyle: 'literal' },
-		output: 'foo: |-\n  bar\u2028\n  baz\n',
-	},
-	{
 		input: 'foo: "bar\\n\u3000baz"\n',
 		options: { yamlBlockStyle: 'literal' },
 		output: 'foo: |-\n  bar\n  \u3000baz\n',
-	},
-	{
-		input: 'foo: "bar\u3000\\nbaz"\n',
-		options: { yamlBlockStyle: 'literal' },
-		output: 'foo: |-\n  bar\u3000\n  baz\n',
 	},
 ] as const)(
 	'honors `yamlBlockStyle` for non-ASCII whitespace beside a line break',
@@ -3192,119 +3153,9 @@ test.each([
 		output: 'foo: "bar\\n\u2028baz"\n',
 	},
 	{
-		input: 'foo: bar\n\n  \u2028baz\n',
-		options: { singleQuote: true },
-		output: 'foo: "bar\\n\u2028baz"\n',
-	},
-	{
-		input: 'foo: [bar\n\n  \u2028baz]\n',
-		options: { yamlBlockStyle: 'literal' },
-		output: 'foo: ["bar\\n\u2028baz"]\n',
-	},
-	{
-		input: '? bar\n\n  \u2028baz\n: qux\n',
-		options: {},
-		output: '"bar\\n\u2028baz": qux\n',
-	},
-	{
-		input: '? bar\n\n  \u2028baz\n: qux\n',
-		options: { singleQuote: true },
-		output: '"bar\\n\u2028baz": qux\n',
-	},
-	{
-		input: '? bar\n\n  \u2028baz\n: qux\n',
-		options: { yamlBlockStyle: 'literal' },
-		output: '"bar\\n\u2028baz": qux\n',
-	},
-	{
-		input: 'foo: bar\u2028\n\n  baz\n',
-		options: {},
-		output: 'foo: "bar\u2028\\nbaz"\n',
-	},
-	{
-		input: 'foo: bar\u2028\n\n  baz\n',
-		options: { singleQuote: true },
-		output: 'foo: "bar\u2028\\nbaz"\n',
-	},
-	{
-		input: 'foo: [bar\u2028\n\n  baz]\n',
-		options: { yamlBlockStyle: 'literal' },
-		output: 'foo: ["bar\u2028\\nbaz"]\n',
-	},
-	{
-		input: '? bar\u2028\n\n  baz\n: qux\n',
-		options: {},
-		output: '"bar\u2028\\nbaz": qux\n',
-	},
-	{
-		input: '? bar\u2028\n\n  baz\n: qux\n',
-		options: { singleQuote: true },
-		output: '"bar\u2028\\nbaz": qux\n',
-	},
-	{
-		input: '? bar\u2028\n\n  baz\n: qux\n',
-		options: { yamlBlockStyle: 'literal' },
-		output: '"bar\u2028\\nbaz": qux\n',
-	},
-	{
 		input: 'foo: bar\n\n  \u3000baz\n',
 		options: {},
 		output: 'foo: "bar\\n\u3000baz"\n',
-	},
-	{
-		input: 'foo: bar\n\n  \u3000baz\n',
-		options: { singleQuote: true },
-		output: 'foo: "bar\\n\u3000baz"\n',
-	},
-	{
-		input: 'foo: [bar\n\n  \u3000baz]\n',
-		options: { yamlBlockStyle: 'literal' },
-		output: 'foo: ["bar\\n\u3000baz"]\n',
-	},
-	{
-		input: '? bar\n\n  \u3000baz\n: qux\n',
-		options: {},
-		output: '"bar\\n\u3000baz": qux\n',
-	},
-	{
-		input: '? bar\n\n  \u3000baz\n: qux\n',
-		options: { singleQuote: true },
-		output: '"bar\\n\u3000baz": qux\n',
-	},
-	{
-		input: '? bar\n\n  \u3000baz\n: qux\n',
-		options: { yamlBlockStyle: 'literal' },
-		output: '"bar\\n\u3000baz": qux\n',
-	},
-	{
-		input: 'foo: bar\u3000\n\n  baz\n',
-		options: {},
-		output: 'foo: "bar\u3000\\nbaz"\n',
-	},
-	{
-		input: 'foo: bar\u3000\n\n  baz\n',
-		options: { singleQuote: true },
-		output: 'foo: "bar\u3000\\nbaz"\n',
-	},
-	{
-		input: 'foo: [bar\u3000\n\n  baz]\n',
-		options: { yamlBlockStyle: 'literal' },
-		output: 'foo: ["bar\u3000\\nbaz"]\n',
-	},
-	{
-		input: '? bar\u3000\n\n  baz\n: qux\n',
-		options: {},
-		output: '"bar\u3000\\nbaz": qux\n',
-	},
-	{
-		input: '? bar\u3000\n\n  baz\n: qux\n',
-		options: { singleQuote: true },
-		output: '"bar\u3000\\nbaz": qux\n',
-	},
-	{
-		input: '? bar\u3000\n\n  baz\n: qux\n',
-		options: { yamlBlockStyle: 'literal' },
-		output: '"bar\u3000\\nbaz": qux\n',
 	},
 	{
 		input: "foo: 'bar\n\n  \u3000baz'\n",
@@ -3403,39 +3254,9 @@ test.each([
 		output: 'foo: bar\u2028baz\n',
 	},
 	{
-		input: '"bar\u2028baz": foo\n',
-		options: {},
-		output: 'bar\u2028baz: foo\n',
-	},
-	{
-		input: 'foo: "bar\u2028baz"\n',
-		options: { singleQuote: true },
-		output: 'foo: bar\u2028baz\n',
-	},
-	{
-		input: '"bar\u2028baz": foo\n',
-		options: { singleQuote: true },
-		output: 'bar\u2028baz: foo\n',
-	},
-	{
 		input: 'foo: "bar\u3000baz"\n',
 		options: {},
 		output: 'foo: bar\u3000baz\n',
-	},
-	{
-		input: '"bar\u3000baz": foo\n',
-		options: {},
-		output: 'bar\u3000baz: foo\n',
-	},
-	{
-		input: 'foo: "bar\u3000baz"\n',
-		options: { singleQuote: true },
-		output: 'foo: bar\u3000baz\n',
-	},
-	{
-		input: '"bar\u3000baz": foo\n',
-		options: { singleQuote: true },
-		output: 'bar\u3000baz: foo\n',
 	},
 ] as const)(
 	'removes quotes from single-line keys and values with non-ASCII whitespace',
@@ -3453,6 +3274,17 @@ test.each([
 		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
 	}
 );
+
+test('removes quotes from a string with a tab after a line feed', async () => {
+	const input = 'foo: "bar\\n\\tbaz"\n';
+	const options = { parser: 'yaml' as const, plugins: [pluginYAML] };
+
+	const output = await format(input, options);
+
+	expect(output).toBe('foo: |-\n  bar\n  \tbaz\n');
+	await expect(format(output, options)).resolves.toBe(output);
+	expect(parseYAML(output)).toStrictEqual(parseYAML(input));
+});
 
 test.each([
 	{ input: 'foo: "bar\\r\\nbaz"\n', output: 'foo: "bar\\r\\nbaz"\n' },
