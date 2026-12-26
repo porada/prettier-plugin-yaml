@@ -10,7 +10,7 @@
 - **Disclosure:** The repository is public and open source.
 - **Supported scope:** The package ships as an ES module. [`package.json`](package.json) declares the supported versions of Node.js, Prettier, and `yaml`.
 - **Accepted limitations:** Record [accepted limitations](.agents/PROJECT.md#accepted-limitations) attributable to the plugin. Entries for faults excluded under **Defects** are optional.
-- **Option documentation:** The `PluginOptions` block in the [README](README.md#options) mirrors the JSDoc on [`PluginOptions`](src/types/index.d.ts). Update both in the same change.
+- **Option documentation:** The `PluginOptions` block in the [README](README.md#options) mirrors the JSDoc on [`PluginOptions`](src/types/index.ts). Update both in the same change.
 
 ## Review Formatting Behavior
 

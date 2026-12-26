@@ -7,7 +7,7 @@ import type {
 	YAMLError,
 } from 'yaml';
 import type { StringifyContext } from 'yaml/util';
-import type { PluginOptions, PreprocessState } from '../types/index.d.ts';
+import type { PluginOptions, PreprocessState } from '../types/index.ts';
 import { utils } from 'prettier/doc';
 import { printers as prettierPrinters } from 'prettier/plugins/yaml';
 import {

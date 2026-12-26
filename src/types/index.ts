@@ -1,5 +1,6 @@
 import type { Parser, ParserOptions, Plugin } from 'prettier';
 
+/* oxlint-disable-next-line typescript/consistent-type-definitions */
 export interface PluginOptions {
 	/**
 	 * Set the block style for multi-line strings outside flow collections.
@@ -37,6 +38,7 @@ export interface PluginOptions {
 }
 
 declare module 'prettier' {
+	/* oxlint-disable-next-line typescript/consistent-type-definitions, typescript/no-empty-object-type */
 	interface Options extends PluginOptions {}
 }
 

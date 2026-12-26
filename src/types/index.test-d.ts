@@ -10,7 +10,7 @@ import type {
 	PluginWithParsers,
 	PreprocessState,
 	ResolvedPriorParser,
-} from './index.d.ts';
+} from './index.ts';
 import { expectTypeOf, test } from 'vite-plus/test';
 
 test('exposes valid types', () => {

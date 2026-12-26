@@ -1,5 +1,5 @@
 import type { ChoiceSupportOption, Parser, Plugin } from 'prettier';
-import type { PluginOptions } from './types/index.d.ts';
+import type { PluginOptions } from './types/index.ts';
 import { parsers as prettierParsers } from 'prettier/plugins/yaml';
 import {
 	callPriorParser,

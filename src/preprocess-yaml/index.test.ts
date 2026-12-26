@@ -1,6 +1,6 @@
 import type { ParserOptions } from 'prettier';
 import type * as YAML from 'yaml';
-import type { PluginOptions } from '../types/index.d.ts';
+import type { PluginOptions } from '../types/index.ts';
 import { expect, test, vi } from 'vite-plus/test';
 import { parseAllDocuments, parseDocument, YAMLParseError } from 'yaml';
 import preprocessYAML, { createPreprocessState } from './index.ts';

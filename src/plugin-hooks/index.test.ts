@@ -1,5 +1,5 @@
 import type { Parser, ParserOptions, Plugin } from 'prettier';
-import type { ParserHookName } from '../types/index.d.ts';
+import type { ParserHookName } from '../types/index.ts';
 import { format, formatWithCursor } from 'prettier';
 import { parsers as prettierParsers } from 'prettier/plugins/yaml';
 import prettierPluginYAMLJS from 'prettier/plugins/yaml.js';
