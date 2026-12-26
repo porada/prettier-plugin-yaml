@@ -25,6 +25,8 @@ import {
 import { stringTag } from 'yaml/util';
 import createYAMLKeyComparator from '../compare-yaml-keys/index.ts';
 
+const DOCUMENT_MARKER_PREFIX = /^(?:---|\.\.\.)/u;
+
 // Prettier’s YAML printer tries to format these files as JSON.
 const JSON_CONFIG_PATH = /(?:[/\\]|^)\.(?:lintstaged|prettier|stylelint)rc$/;
 
@@ -314,7 +316,7 @@ export default function preprocessYAML(
 				key === null
 					? isBlock ||
 						multiline ||
-						(isString && /^(?:---|\.\.\.)/u.test(value))
+						(isString && DOCUMENT_MARKER_PREFIX.test(value))
 					: hasTrailingWhitespace;
 
 			const isKey = key === 'key';
@@ -376,14 +378,18 @@ export default function preprocessYAML(
 				(ancestor) => isCollection(ancestor) && ancestor.flow
 			);
 
-			// Block style can move `U+FEFF` to the start of the document, where
-			// the parser drops it as a byte order mark.
+			// Prettier can drop a single-line key’s `?`, exposing a document
+			// marker. Block style can move `U+FEFF` to the start of the
+			// document, where the parser drops it as a byte order mark.
 			if (
 				isKey &&
-				type === PLAIN &&
-				value.startsWith('\uFEFF') &&
 				!inFlow &&
-				!isYAMLSet(path.at(-2))
+				!isYAMLSet(path.at(-2)) &&
+				((type === PLAIN && value.startsWith('\uFEFF')) ||
+					(path.length === 3 &&
+						isMap(path[1]) &&
+						DOCUMENT_MARKER_PREFIX.test(value) &&
+						!/[\r\n]/u.test(value)))
 			) {
 				node.type = QUOTE_DOUBLE;
 				return;
@@ -690,16 +696,16 @@ function writeScalar(
 	onComment?: () => void,
 	onChompKeep?: () => void
 ): string {
-	// In YAML 1.1, even quoted line and paragraph separators are line
-	// breaks unless escaped.
+	// YAML 1.1 treats these characters as line breaks even inside quotes.
 	if (
 		ctx.doc.directives!.yaml.version === '1.1' &&
 		typeof item.value === 'string' &&
-		/[\u2028\u2029]/.test(item.value)
+		/[\u0085\u2028\u2029]/.test(item.value)
 	) {
 		item.type = Scalar.QUOTE_DOUBLE;
 
 		return write(item, ctx, onComment, onChompKeep)
+			.replaceAll('\u0085', String.raw`\N`)
 			.replaceAll('\u2028', String.raw`\L`)
 			.replaceAll('\u2029', String.raw`\P`);
 	}

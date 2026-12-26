@@ -99,11 +99,11 @@ Quoting options leave alias nodes intact.
 
 In block mappings and single pairs inside flow sequences, `yaml` requires the colon to fall within 1,024 characters of an implicit key’s start. After an empty value, `yaml` can count the line break and indentation before the next key toward the limit.
 
-In a block mapping, the plugin silently keeps a plain string key without a tag or anchor unquoted if the quotes alone would exceed that limit. This can happen with a key of 1,023 or 1,024 characters even when a quoting option matches it. [Quoting a leading `U+FEFF` and escaping YAML 1.1 line and paragraph separators](#scalar-styles) take precedence.
+In a block mapping, the plugin silently keeps a plain string key without a tag or anchor unquoted if the quotes alone would exceed that limit. This can happen with a key of 1,023 or 1,024 characters even when a quoting option matches it. The [rules for a leading `U+FEFF`, document markers in root keys, and YAML 1.1 line breaks](#scalar-styles) take precedence.
 
 If the YAML writer produces an overlong implicit key, the plugin discards its edits to the entire stream and passes the input it received after any earlier preprocessing to Prettier. This can happen when quoting a key, converting a flow mapping to block style, or rewriting a braced pair in a flow-style `!!pairs` or `!!omap` sequence. The plugin warns once and includes the file path when available. Each fenced YAML block is a separate stream.
 
-The check covers the YAML the plugin passes to Prettier. Prettier can still push a key past the limit by dropping an explicit key’s `?` marker, widening indentation, or writing CRLF line breaks. The result can fail to parse on the next pass. For example, escaping a YAML 1.1 separator can lengthen a key enough for `yaml` to make it explicit. Prettier can then make it implicit again.
+The check covers the YAML the plugin passes to Prettier. Prettier can still push a key past the limit by dropping an explicit key’s `?` marker, widening indentation, or writing CRLF line breaks. The result can fail to parse on the next pass. For example, escaping a YAML 1.1 line break can lengthen a key enough for `yaml` to make it explicit. Prettier can then make it implicit again.
 
 Prettier can drop an empty value’s colon or a tag or anchor inside braces. If the keys then fit, the next pass can apply the plugin’s options.
 
@@ -127,7 +127,9 @@ Prettier checks pragmas with the built-in YAML predicates. A pragma recognized o
 
 ### Scalar Styles
 
-In YAML 1.1, the plugin writes `U+2028` and `U+2029` in string keys and values as `\L` and `\P` inside double quotes, even with `yamlBlockStyle` set. YAML 1.1 treats these characters as line breaks. Writing them literally can split a plain scalar or turn part of it into a comment.
+In YAML 1.1, the plugin writes `U+0085`, `U+2028`, and `U+2029` in string keys and values as `\N`, `\L`, and `\P` inside double quotes, even with `yamlBlockStyle` set. YAML 1.1 treats these characters as line breaks. Writing them literally can split a plain scalar or turn part of it into a comment.
+
+In a root block mapping other than a `!!set`, the plugin requests double quotes for single-line keys starting with `---` or `...`. Prettier can drop a key’s `?` and leave the marker at the start of the line.
 
 When the plugin restyles a string as a block scalar, `yaml` can combine several lines of comments into one comment on the block header.
 

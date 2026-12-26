@@ -1350,6 +1350,10 @@ test.each([
 	{ input: '? "foo\\nbar "\n? baz\n', output: '"foo\\nbar ":\nbaz:\n' },
 	{ input: '? "foo\\nbar\\t"\n? baz\n', output: '"foo\\nbar\\t":\nbaz:\n' },
 	{
+		input: '? "...\\nfoo " # Comment 1\n  # Comment 2\n',
+		output: '? "...\\nfoo " # Comment 1  Comment 2\n',
+	},
+	{
 		input: '? "foo\\n\\n" # Comment 1\n# Comment 2\n',
 		output: '? "foo\\n\\n" # Comment 1  Comment 2\n',
 	},
@@ -2571,6 +2575,69 @@ test('keeps quotes when a line in a multi-line string ends with a colon', async 
 
 test.each([
 	{
+		context:
+			'a root key starting with a document marker when Prettier adds `?`',
+		input: '"--- foo":\n',
+		options: { proseWrap: 'always' },
+		output: '? "--- foo"\n',
+	},
+	{
+		context:
+			'a root key starting with a document marker when Prettier drops `?`',
+		input: '? "--- foo"\n',
+		options: {},
+		output: '"--- foo":\n',
+	},
+	{
+		context: 'a document end marker in a key when switching to block style',
+		input: '{ "... foo" }\n',
+		options: { yamlCollectionStyle: 'block' },
+		output: '"... foo":\n',
+	},
+	{
+		context: 'a multi-line marker key with an omitted value and a comment',
+		input: '? "---\\nfoo" # Comment 1\n  # Comment 2\n',
+		options: {},
+		output: '? ---\n\n  foo\n  # Comment 1\n  # Comment 2\n',
+	},
+	{
+		context: '`---` inside a root key without unnecessary quotes',
+		input: '"foo---bar": 1\n',
+		options: {},
+		output: 'foo---bar: 1\n',
+	},
+	{
+		context: '`...` inside a root key without unnecessary quotes',
+		input: '"foo...bar": 1\n',
+		options: {},
+		output: 'foo...bar: 1\n',
+	},
+	{
+		context: 'a marker in a nested mapping key without unnecessary quotes',
+		input: 'foo:\n  "--- bar": baz\n',
+		options: {},
+		output: 'foo:\n  --- bar: baz\n',
+	},
+	{
+		context:
+			'a marker in an ordered mapping key without unnecessary quotes',
+		input: '!!omap\n- "--- foo": bar\n',
+		options: {},
+		output: '!!omap\n- --- foo: bar\n',
+	},
+	{
+		context: 'a marker in a set member without unnecessary quotes',
+		input: '!!set\n? "--- foo"\n',
+		options: {},
+		output: '!!set\n? --- foo\n',
+	},
+	{
+		context: 'a marker in a flow mapping key without unnecessary quotes',
+		input: '{ "--- foo": bar }\n',
+		options: {},
+		output: '{ --- foo: bar }\n',
+	},
+	{
 		context: 'a key’s leading `U+FEFF` when all values are omitted',
 		input: '{ \uFEFFfoo, foo }\n',
 		options: { yamlCollectionStyle: 'block' },
@@ -2740,6 +2807,18 @@ test.each([
 		input: '"foo\\nbar"\n---\n[]\n# Comment\n---\nbaz: 1\n',
 		options: {},
 		output: 'foo\n\nbar\n---\n[]\n...\n# Comment\n---\nbaz: 1\n',
+	},
+	{
+		context: 'escaped `U+0085` in YAML 1.1 keys and values',
+		input: '%YAML 1.1\n---\n"foo\\Nbar": "baz\\N#qux"\n',
+		options: {},
+		output: '%YAML 1.1\n---\n"foo\\Nbar": "baz\\N#qux"\n',
+	},
+	{
+		context: 'a literal `U+0085` in YAML 1.2',
+		input: '%YAML 1.2\n---\nfoo: "bar\u0085baz"\n',
+		options: {},
+		output: '%YAML 1.2\n---\nfoo: "bar\u0085baz"\n',
 	},
 	{
 		context: 'YAML 1.1 line and paragraph separators in keys and values',
