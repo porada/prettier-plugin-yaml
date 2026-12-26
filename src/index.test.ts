@@ -2572,6 +2572,30 @@ test.each([
 		output: 'foo: !!int "" # Comment 1\nbar: | # Comment 2\n  baz\n',
 	},
 	{
+		context: 'unbroken Base64 in a plain `!!binary` value',
+		input: 'foo: !!binary YWJjZGVmZ2hpamtsbW5vcA==\n',
+		options: {},
+		output: 'foo: !!binary YWJjZGVmZ2hpamtsbW5vcA==\n',
+	},
+	{
+		context: 'unbroken Base64 when switching to double quotes',
+		input: "foo: !!binary 'YWJjZGVmZ2hpamtsbW5vcA=='\n",
+		options: {},
+		output: 'foo: !!binary "YWJjZGVmZ2hpamtsbW5vcA=="\n',
+	},
+	{
+		context: 'unbroken Base64 when switching to single quotes',
+		input: 'foo: !!binary "YWJjZGVmZ2hpamtsbW5vcA=="\n',
+		options: { singleQuote: true },
+		output: "foo: !!binary 'YWJjZGVmZ2hpamtsbW5vcA=='\n",
+	},
+	{
+		context: 'literal style when joining wrapped `!!binary` content',
+		input: 'foo: !!binary |\n  YWJjZGVmZ2hp\n  amtsbW5vcA==\n',
+		options: {},
+		output: 'foo: !!binary |-\n  YWJjZGVmZ2hpamtsbW5vcA==\n',
+	},
+	{
 		context: 'header comments on empty and non-empty `!!binary` blocks',
 		input: 'foo: !!binary |+ # Comment 1\n\nbar: !!binary > # Comment 2\n  Zm9v\n',
 		options: {},

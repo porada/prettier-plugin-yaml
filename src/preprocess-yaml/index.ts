@@ -533,6 +533,9 @@ export default function preprocessYAML(
 				// change the string’s value.
 				doubleQuotedMinMultiLineLength: Number.MAX_SAFE_INTEGER,
 				lineWidth: 0,
+				// The `!!binary` writer can split Base64 at `minContentWidth`
+				// even when `lineWidth` is zero.
+				minContentWidth: Number.MAX_SAFE_INTEGER,
 				singleQuote,
 			})
 		)
