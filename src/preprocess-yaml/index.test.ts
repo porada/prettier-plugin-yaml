@@ -212,6 +212,18 @@ test('prefers `yamlQuoteValues` and flow `yamlCollectionStyle` over `yamlBlockSt
 	);
 });
 
+test('honors explicit block style with a leading line feed and a comment', () => {
+	const input = 'foo: "\\nbar" # Comment\n';
+
+	const output = preprocess(input, { yamlBlockStyle: 'literal' });
+
+	expect(output).toBe('foo: |- # Comment\n  \n  bar\n');
+	expect(preprocess(output)).toBe(output);
+	expect(parseDocument(output).toJS()).toStrictEqual(
+		parseDocument(input).toJS()
+	);
+});
+
 test('supports `yamlBlockStyle` with plain multi-line values', () => {
 	const input = `foo: bar
 

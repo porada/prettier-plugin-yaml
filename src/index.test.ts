@@ -2691,6 +2691,44 @@ test.each([
 		output: '"\uFEFFfoo": bar # Comment\nbaz: qux\n',
 	},
 	{
+		context: 'a leading line feed in a double-quoted value with a comment',
+		input: 'foo: "\\nbar" # Comment\n',
+		options: {},
+		output: 'foo: "\\nbar" # Comment\n',
+	},
+	{
+		context: 'a leading line feed in a single-quoted value with a comment',
+		input: "foo: '\n\n  bar' # Comment\n",
+		options: { singleQuote: true },
+		output: 'foo: "\\nbar" # Comment\n',
+	},
+	{
+		context: 'a space and tab on the first blank line of a quoted value',
+		input: 'foo: " \\t\\nbar" # Comment\n',
+		options: {},
+		output: 'foo: " \\t\\nbar" # Comment\n',
+	},
+	{
+		context: 'a leading line feed in a `!!set` key with a comment',
+		input: '!!set\n? "\\nbar" # Comment\n',
+		options: {},
+		output: '!!set\n? "\\nbar" # Comment\n',
+	},
+	{
+		context:
+			'a leading line feed in a flow mapping with `singleQuote` enabled',
+		input: '{foo: "\\nbar" # Comment\n}\n',
+		options: { singleQuote: true },
+		output: "{ foo: '\n\n    bar' } # Comment\n",
+	},
+	{
+		context:
+			'a leading line feed when a value without a comment becomes a block scalar',
+		input: 'foo: "\\nbar"\n',
+		options: {},
+		output: 'foo: |-\n\n  bar\n',
+	},
+	{
 		context: 'header comments on empty and non-empty block values',
 		input: 'foo: !!int > # Comment 1\nbar: | # Comment 2\n  baz\n',
 		options: {},

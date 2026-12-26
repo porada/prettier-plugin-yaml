@@ -419,19 +419,19 @@ export default function preprocessYAML(
 					(options.tabWidth !== 2 &&
 						path.filter(isCollection).length > 1));
 
-			// Prettier can add blank lines or trim whitespace in block keys.
-			// Protect the last value in both front matter and fenced code
-			// because the YAML parser can’t tell them apart.
-			const protectTrailingWhitespace =
-				(node === lastValue || isKey) &&
-				hasTrailingWhitespace &&
+			// If a trailing comment moves to the block header, Prettier can add
+			// a blank line on every pass.
+			//
+			// Prettier can also change trailing whitespace in block keys and
+			// front matter. The parser can’t tell front matter from fenced
+			// code, so protect the last value in both.
+			const protectQuotedWhitespace =
 				(type === QUOTE_DOUBLE || type === QUOTE_SINGLE) &&
-				(isKey || !yamlBlockStyle);
+				(isKey || !yamlBlockStyle) &&
+				((hasTrailingWhitespace && (isKey || node === lastValue)) ||
+					(node.comment && /^[\t ]*\n/u.test(value)));
 
-			if (
-				!inFlow &&
-				(protectLeadingSpaces || protectTrailingWhitespace)
-			) {
+			if (!inFlow && (protectLeadingSpaces || protectQuotedWhitespace)) {
 				// With `proseWrap: 'preserve'`, Prettier can drop the `?` and
 				// put the colon inside the last comment line.
 				if (
