@@ -1809,6 +1809,12 @@ test.each([
 	},
 	{
 		filepath: '.prettierrc',
+		input: '[.5]\n',
+		options: {},
+		output: '[.5]\n',
+	},
+	{
+		filepath: '.prettierrc',
 		input: '1e0\n',
 		options: { yamlQuoteValuesMatching: '^1$' },
 		output: '1e0\n',
@@ -2050,6 +2056,35 @@ test.each(['1e0\n', '1e0'])(
 		await expect(format(input, options)).resolves.toBe(input);
 	}
 );
+
+test('lets a custom printer embed JSON in a non-root document node', async () => {
+	const input = '1e0\n';
+	const testPlugin: Plugin<{ type: string }> = {
+		printers: {
+			yaml: {
+				...prettierPluginYAML.printers.yaml,
+				embed(path, { originalText }) {
+					if (
+						path.node.type !== 'document' ||
+						typeof originalText !== 'string'
+					) {
+						return null;
+					}
+
+					return async (textToDoc) =>
+						textToDoc(originalText, { parser: 'json' });
+				},
+			},
+		},
+	};
+	const options = {
+		filepath: '.prettierrc',
+		parser: 'yaml' as const,
+		plugins: [testPlugin, pluginYAML],
+	};
+
+	await expect(format(input, options)).resolves.toBe('1\n');
+});
 
 test('leaves whole-file JSON5 formatting to a custom printer', async () => {
 	const input = '{foo: 1e0}\n';
@@ -3657,6 +3692,26 @@ test('applies `yamlQuoteKeys` to block scalar keys even when `yamlBlockStyle` is
 	expect(parseYAML(outputs.yamlQuoteKeys)).toStrictEqual(parseYAML(input));
 });
 
+test('uses the empty string returned by an earlier preprocessor', async () => {
+	const priorPlugin: Plugin = {
+		parsers: {
+			yaml: {
+				...prettierPluginYAML.parsers.yaml,
+				preprocess: () => '',
+			},
+		},
+	};
+	const input = '# Comment\n';
+	const parser = 'yaml';
+
+	await expect(
+		format(input, { parser, plugins: [priorPlugin] })
+	).resolves.toBe('\n');
+	await expect(
+		format(input, { parser, plugins: [priorPlugin, pluginYAML] })
+	).resolves.toBe('\n');
+});
+
 test('formats output from other plugins’ parser hooks', async () => {
 	const testPlugin: Plugin = {
 		parsers: {
@@ -3753,24 +3808,28 @@ test('formats in standalone mode with native plugins', async () => {
 	expect(output).toBe(expectedOutput);
 });
 
-test('skips YAML options in a file with a `prettier-ignore` comment', async () => {
-	const input = `foo:
-  # prettier-ignore
-  ignored: [foo,bar]
-formatted: [baz,qux]
-`;
-	const options = {
-		parser: 'yaml' as const,
-		plugins: [pluginYAML],
-		yamlQuoteValues: true,
-	};
+test.each([
+	['document', '# prettier-ignore\n---\n"foo": "bar"\n'],
+	[
+		'node',
+		'foo:\n  # prettier-ignore\n  ignored: [foo,bar]\nformatted: [baz,qux]\n',
+	],
+])(
+	'skips YAML options when `prettier-ignore` applies to a %s',
+	async (_, input) => {
+		const options = {
+			parser: 'yaml' as const,
+			plugins: [pluginYAML],
+			yamlQuoteValues: true,
+		};
 
-	const expectedOutput = await format(input, { parser: 'yaml' });
-	const output = await format(input, options);
+		const expectedOutput = await format(input, { parser: 'yaml' });
+		const output = await format(input, options);
 
-	expect(output).toBe(expectedOutput);
-	await expect(format(output, options)).resolves.toBe(output);
-});
+		expect(output).toBe(expectedOutput);
+		await expect(format(output, options)).resolves.toBe(output);
+	}
+);
 
 test.each([
 	'---\n# prettier-ignore\n\nfoo: [bar,baz]\n',

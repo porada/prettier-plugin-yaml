@@ -18,11 +18,11 @@ In these cases, the plugin substitutes the YAML printer’s output only when the
 
 ## Accepted Limitations
 
-Use the [library comparisons](../AGENTS.md#review-formatting-behavior) to identify which step caused a change. The plugin sets `lineWidth: 0` to keep `yaml` from wrapping strings.
+Use the [library comparisons and exclusions](../AGENTS.md#review-formatting-behavior) to identify which step caused a change. The plugin sets `lineWidth: 0` to keep `yaml` from wrapping strings.
 
 - Prettier trims whitespace from both ends of **front matter** before parsing the YAML. If the plugin removes quotes there, the next pass can change a key or value. For example, a final `"true\u00A0"` can become the boolean `true`. Prettier also trims **Vue custom blocks** such as `<i18n lang="yaml">` before parsing. In either context, a final block scalar can lose trailing spaces, tabs, or line breaks, including on the next pass after a quoted value becomes a block.
 - During **serialization**, `yaml` can rewrite unresolved `!!bool` or `!!null` strings or move a comment on a later pass. If `yaml` alone reproduces a data change, the next pass applies the options to that new data. For example, `yaml` writes `!!str {}` as the string `undefined`, which `yamlQuoteValues` then quotes.
-- During **printing**, plain Prettier can add line breaks to block scalars. When `yaml` writes a double-quoted string, it can escape a space just before `\n`. With `proseWrap: 'always'`, Prettier can drop that space when it wraps the string. The exclusion requires valid, data-preserving intermediate YAML consistent with the enabled options.
+- During **printing**, plain Prettier can add line breaks to block scalars. When `yaml` writes a double-quoted string, it can escape a space just before `\n`. With `proseWrap: 'always'`, Prettier can drop that space when it wraps the string.
 
 ### Collections
 

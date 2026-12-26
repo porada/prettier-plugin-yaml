@@ -94,22 +94,6 @@ baz: qux
 	);
 });
 
-test('respects `originalText` when preserving source positions', () => {
-	const input = 'foo: bar\n';
-	const originalText = `${input}baz: qux\n`;
-
-	expect(
-		createPreprocessState(input, {
-			originalText,
-			rangeEnd: input.length,
-		} as unknown as ParserOptions)
-	).toStrictEqual({
-		mayHaveInsertedPragma: false,
-		preserveSourcePositions: true,
-		sourceText: input,
-	});
-});
-
 test('skips YAML options in a file with a `prettier-ignore` comment', () => {
 	const input = `# prettier-ignore
 foo: [bar,baz]

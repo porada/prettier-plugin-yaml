@@ -65,7 +65,6 @@ export function createPreprocessState(
 	{
 		cursorOffset,
 		insertPragma,
-		originalText,
 		printer,
 		rangeEnd,
 		rangeStart,
@@ -75,16 +74,11 @@ export function createPreprocessState(
 	const skipPragma = !insertPragma || requirePragma;
 	const inserted =
 		!skipPragma &&
-		typeof originalText !== 'string' &&
 		rangeStart === 0 &&
 		rangeEnd === text.length - YAML_PRAGMA_PREFIX.length &&
 		prettierPrinters.yaml.insertPragma!(
 			text.slice(YAML_PRAGMA_PREFIX.length)
 		) === text;
-
-	// Prettier tracks offsets in the original text, before pragma insertion.
-	const sourceLength =
-		typeof originalText === 'string' ? originalText.length : text.length;
 
 	// An unknown inserter can shift error locations even when the text lacks
 	// Prettier’s usual pragma prefix.
@@ -98,10 +92,8 @@ export function createPreprocessState(
 				printer?.insertPragma !== prettierPrinters.yaml.insertPragma),
 		preserveSourcePositions:
 			(typeof cursorOffset === 'number' && cursorOffset >= 0) ||
-			(typeof rangeStart === 'number' && rangeStart > 0) ||
-			(!inserted &&
-				typeof rangeEnd === 'number' &&
-				rangeEnd < sourceLength),
+			rangeStart > 0 ||
+			(!inserted && rangeEnd < text.length),
 		sourceText: text,
 	};
 }
@@ -226,7 +218,7 @@ export default function preprocessYAML(
 
 	const scalarVisitor: Parameters<typeof visit>[1] = {
 		Map(key, node) {
-			const firstKey = node.items[0]?.key;
+			const firstKey = getEmptyScalar(node.items[0]?.key);
 
 			// When a block mapping is a value, an empty first key’s anchor or
 			// tag can attach to the entire mapping. In a `!!set`, the `?`
@@ -234,7 +226,7 @@ export default function preprocessYAML(
 			if (
 				key !== 'value' ||
 				node.flow === true ||
-				!isEmptyScalar(firstKey) ||
+				!firstKey ||
 				(firstKey.anchor === undefined && firstKey.tag === undefined) ||
 				isYAMLSet(node)
 			) {
@@ -251,7 +243,8 @@ export default function preprocessYAML(
 			const collection = path.at(-1);
 			const key = pair.key as Node;
 			const aliasKey = isAlias(key);
-			const emptyAliasValue = aliasKey && isEmptyScalar(pair.value);
+			const emptyAliasValue =
+				aliasKey && getEmptyScalar(pair.value) !== undefined;
 			const omitted = pair.value === null;
 
 			if ((!omitted && !emptyAliasValue) || isYAMLSet(collection)) {
@@ -288,10 +281,12 @@ export default function preprocessYAML(
 				!collection.flow &&
 				typeof index === 'number'
 			) {
-				const nextKey = collection.items[index + 1]?.key;
+				const nextKey = getEmptyScalar(
+					collection.items[index + 1]?.key
+				);
 
 				if (
-					isEmptyScalar(nextKey) &&
+					nextKey &&
 					nextKey.anchor === undefined &&
 					nextKey.tag === undefined
 				) {
@@ -327,7 +322,7 @@ export default function preprocessYAML(
 			if (
 				isBlock &&
 				node.comment &&
-				(value === '' || isEmptyScalar(node))
+				(value === '' || getEmptyScalar(node) !== undefined)
 			) {
 				node.type = QUOTE_DOUBLE;
 				return;
@@ -594,14 +589,14 @@ function setCollectionStyle(
 }
 
 /**
- * Identifies scalars the writer can emit without any text.
+ * Returns the scalar if the writer can emit it without any text.
  */
-function isEmptyScalar(node: unknown): node is Scalar {
-	return (
-		isScalar(node) &&
+function getEmptyScalar(node: unknown): Scalar | undefined {
+	return isScalar(node) &&
 		((node.value === null && node.source === '') ||
 			(node.value instanceof Uint8Array && node.value.length === 0))
-	);
+		? node
+		: undefined;
 }
 
 /**
@@ -762,7 +757,7 @@ function readsBack(
 	let source = text;
 
 	// In either collection style, an implicit key needs a placeholder value.
-	const expected = indent && implicitKey ? [item.value, '_'] : [item.value];
+	const expected = implicitKey ? [item.value, '_'] : [item.value];
 
 	if (!indent) {
 		// A comment on the block header makes `yaml` insert a blank line before
@@ -793,7 +788,7 @@ function readsBack(
 
 	visit(document, {
 		Scalar(_key, node) {
-			matches &&= expected.length > 0 && node.value === expected.shift();
+			matches &&= node.value === expected.shift();
 		},
 	});
 
