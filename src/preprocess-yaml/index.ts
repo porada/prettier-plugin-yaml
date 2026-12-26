@@ -111,7 +111,7 @@ export function createPreprocessState(
 export default function preprocessYAML(
 	text: string,
 	options: ParserOptions & PluginOptions,
-	state: PreprocessState = createPreprocessState(text, options)
+	state: PreprocessState
 ): string {
 	if (state.preserveSourcePositions) {
 		return text;
@@ -124,28 +124,6 @@ export default function preprocessYAML(
 		JSON_CONFIG_PATH.test(options.filepath);
 	let requiresYAML = false;
 
-	// Check the scalar as `yaml` writes it. If the writer drops the quotes
-	// around `"0X1F"`, Prettier’s JSON parser reads the string as a number.
-	function checkJSONScalar(stringify: TagStringifier): TagStringifier {
-		return (item, ctx, ...callbacks) => {
-			const scalar = stringify(item, ctx, ...callbacks);
-
-			if (
-				(ctx.implicitKey === true && typeof item.value !== 'string') ||
-				(!/^["'>|]/.test(scalar) &&
-					(scalar.trim() !== scalar ||
-						/-->|\/[*/]|<!--/.test(scalar))) ||
-				(!scalar.startsWith('"') && scalar.includes('\\')) ||
-				(NUMBER_PREFIX.test(scalar) &&
-					!STABLE_JSON_DECIMAL.test(scalar))
-			) {
-				requiresYAML = true;
-			}
-
-			return scalar;
-		};
-	}
-
 	const parseOptions: ParseOptions & SchemaOptions = {
 		customTags: (tags) =>
 			tags.map((tag) => {
@@ -153,17 +131,29 @@ export default function preprocessYAML(
 					return tag;
 				}
 
-				const stringify = keepReadableStyle(
-					getStringifier(tag, tag.stringify),
-					sourceTypes
-				);
+				const write = selectWriter(tag.tag, tag.stringify);
 
-				return {
-					...tag,
-					stringify: canEmbedJSON
-						? checkJSONScalar(stringify)
-						: stringify,
+				const stringify: TagStringifier = (item, ctx, ...callbacks) => {
+					const scalar = writeScalar(
+						write,
+						sourceTypes,
+						item,
+						ctx,
+						...callbacks
+					);
+
+					// Prettier’s JSON parser reads unquoted `0X1F` as a number.
+					if (canEmbedJSON) {
+						requiresYAML ||=
+							(ctx.implicitKey === true &&
+								typeof item.value !== 'string') ||
+							isUnsafeJSON(scalar);
+					}
+
+					return scalar;
 				};
+
+				return { ...tag, stringify };
 			}),
 		// Compare numeric keys by source text to avoid rounding errors.
 		uniqueKeys: createYAMLKeyComparator(),
@@ -382,7 +372,7 @@ export default function preprocessYAML(
 				return;
 			}
 
-			const isInFlowCollection = path.some(
+			const inFlow = path.some(
 				(ancestor) => isCollection(ancestor) && ancestor.flow
 			);
 
@@ -392,7 +382,7 @@ export default function preprocessYAML(
 				isKey &&
 				type === PLAIN &&
 				value.startsWith('\uFEFF') &&
-				!isInFlowCollection &&
+				!inFlow &&
 				!isYAMLSet(path.at(-2))
 			) {
 				node.type = QUOTE_DOUBLE;
@@ -438,7 +428,7 @@ export default function preprocessYAML(
 				(isKey || !yamlBlockStyle);
 
 			if (
-				!isInFlowCollection &&
+				!inFlow &&
 				(protectLeadingSpaces || protectTrailingWhitespace)
 			) {
 				// With `proseWrap: 'preserve'`, Prettier can drop the `?` and
@@ -457,26 +447,22 @@ export default function preprocessYAML(
 				return;
 			}
 
-			if (!isKey && isBlock && !isInFlowCollection) {
+			const canUseBlock = !isKey && !inFlow;
+
+			if (canUseBlock && isBlock) {
 				return;
 			}
 
 			// For values outside flow collections, `yamlBlockStyle` overrides
 			// the whitespace check. Required quotes take precedence over both.
-			if (
-				!isKey &&
-				yamlBlockStyle &&
-				!isInFlowCollection &&
-				multiline &&
-				!requiresQuotes
-			) {
+			if (canUseBlock && yamlBlockStyle && multiline && !requiresQuotes) {
 				node.type =
 					yamlBlockStyle === 'folded' ? BLOCK_FOLDED : BLOCK_LITERAL;
 			} else if (!requiresQuotes && !LINE_EDGE_WHITESPACE.test(value)) {
 				node.type = PLAIN;
 			} else if (
 				(multiline && (type === PLAIN || type === QUOTE_SINGLE)) ||
-				(isBlock && isInFlowCollection)
+				(isBlock && inFlow)
 			) {
 				// Prettier can trim whitespace beside line feeds in plain or
 				// single-quoted strings. In flow collections, `yaml` can use
@@ -671,86 +657,91 @@ function preserveYAMLDocument(
 }
 
 /**
- * Selects the writer for `<<` strings, numbers, and timestamps. Other scalars
- * use their tag’s own writer.
+ * Selects a writer once per tag. Retrying with a different scalar style can
+ * change whether a `<<` key needs quotes.
  */
-function getStringifier(
-	{ tag }: ScalarTag,
-	stringify: TagStringifier
-): TagStringifier {
-	// The YAML 1.1 merge tag writes plain `<<`. Use the string writer for
-	// quoted keys and other non-plain strings.
+function selectWriter(tag: string, stringify: TagStringifier): TagStringifier {
 	if (tag === 'tag:yaml.org,2002:merge') {
-		return (...args) =>
-			typeof args[0].value === 'string' && args[0].type !== Scalar.PLAIN
-				? stringTag.stringify!(...args)
-				: stringify(...args);
+		return (item, ...args) =>
+			typeof item.value === 'string' && item.type !== Scalar.PLAIN
+				? stringTag.stringify!(item, ...args)
+				: stringify(item, ...args);
 	}
 
-	// Preserve the source spelling because writing the parsed values can round
-	// numbers and convert timestamps to UTC.
-	if (
-		[
-			'tag:yaml.org,2002:float',
-			'tag:yaml.org,2002:int',
-			'tag:yaml.org,2002:timestamp',
-		].includes(tag)
-	) {
-		return (...args) =>
-			typeof args[0].value === 'string'
-				? stringTag.stringify!(...args)
-				: (args[0].source ?? stringify(...args));
+	// Writing parsed values can round numbers and convert dates to UTC.
+	if (/^tag:yaml\.org,2002:(?:float|int|timestamp)$/.test(tag)) {
+		return (item, ...args) =>
+			typeof item.value === 'string'
+				? stringTag.stringify!(item, ...args)
+				: (item.source ?? stringify(item, ...args));
 	}
 
 	return stringify;
 }
 
 /**
- * Wraps a tag writer so a string keeps its source style unless the new text
- * parses as the same string.
+ * Keeps a new scalar style only when the text still parses as the same string.
  */
-function keepReadableStyle(
-	stringify: TagStringifier,
-	sourceTypes: Map<Scalar, Scalar.Type | undefined>
-): TagStringifier {
-	return (item, ctx, onComment, onChompKeep) => {
-		// In YAML 1.1, even quoted line and paragraph separators are line
-		// breaks unless escaped.
-		if (
-			ctx.doc.directives!.yaml.version === '1.1' &&
-			typeof item.value === 'string' &&
-			/[\u2028\u2029]/.test(item.value)
-		) {
-			item.type = Scalar.QUOTE_DOUBLE;
-			return stringify(item, ctx, onComment, onChompKeep)
-				.replaceAll('\u2028', String.raw`\L`)
-				.replaceAll('\u2029', String.raw`\P`);
-		}
+function writeScalar(
+	write: TagStringifier,
+	sourceTypes: ReadonlyMap<Scalar, Scalar.Type | undefined>,
+	item: Scalar,
+	ctx: StringifyContext,
+	onComment?: () => void,
+	onChompKeep?: () => void
+): string {
+	// In YAML 1.1, even quoted line and paragraph separators are line
+	// breaks unless escaped.
+	if (
+		ctx.doc.directives!.yaml.version === '1.1' &&
+		typeof item.value === 'string' &&
+		/[\u2028\u2029]/.test(item.value)
+	) {
+		item.type = Scalar.QUOTE_DOUBLE;
 
-		if (!sourceTypes.has(item) || sourceTypes.get(item) === item.type) {
-			return stringify(item, ctx, onComment, onChompKeep);
-		}
+		return write(item, ctx, onComment, onChompKeep)
+			.replaceAll('\u2028', String.raw`\L`)
+			.replaceAll('\u2029', String.raw`\P`);
+	}
 
-		// Notify the caller about header comments and preserved line breaks
-		// only if the new output passes the check.
-		const callbacks: Array<() => void> = [];
+	const original = sourceTypes.get(item);
+
+	if (original !== item.type && sourceTypes.has(item)) {
+		// Report comments and trailing line breaks only for the chosen style.
+		const pending: Array<() => void> = [];
 		const defer = (callback?: () => void) =>
-			callback && (() => callbacks.push(callback));
+			callback && (() => pending.push(callback));
+		const candidate = write(
+			item,
+			ctx,
+			defer(onComment),
+			defer(onChompKeep)
+		);
 
-		const text = stringify(item, ctx, defer(onComment), defer(onChompKeep));
-
-		if (readsBack(text, item, ctx)) {
-			for (const callback of callbacks) {
-				callback();
+		if (readsBack(candidate, item, ctx)) {
+			for (const notify of pending) {
+				notify();
 			}
 
-			return text;
+			return candidate;
 		}
 
-		item.type = sourceTypes.get(item);
+		item.type = original;
+	}
 
-		return stringify(item, ctx, onComment, onChompKeep);
-	};
+	return write(item, ctx, onComment, onChompKeep);
+}
+
+/**
+ * Checks whether Prettier could change the scalar by parsing it as JSON.
+ */
+function isUnsafeJSON(scalar: string): boolean {
+	return (
+		(!/^["'>|]/.test(scalar) &&
+			(scalar.trim() !== scalar || /-->|\/[*/]|<!--/.test(scalar))) ||
+		(!scalar.startsWith('"') && scalar.includes('\\')) ||
+		(NUMBER_PREFIX.test(scalar) && !STABLE_JSON_DECIMAL.test(scalar))
+	);
 }
 
 /**
@@ -762,15 +753,12 @@ function readsBack(
 	item: Scalar,
 	{ doc, implicitKey, indent, inFlow }: StringifyContext
 ): boolean {
-	let source: string;
+	let source = text;
 
 	// In either collection style, an implicit key needs a placeholder value.
-	const expectedValues =
-		indent && implicitKey ? [item.value, '_'] : [item.value];
+	const expected = indent && implicitKey ? [item.value, '_'] : [item.value];
 
 	if (!indent) {
-		source = text;
-
 		// A comment on the block header makes `yaml` insert a blank line before
 		// the document comment. A `|+` or `>+` block keeps that line.
 		if (doc.comment && !doc.directives!.docEnd) {
@@ -779,38 +767,31 @@ function readsBack(
 	} else if (inFlow) {
 		source = implicitKey ? `{ ${text}: _ }` : `[ ${text} ]`;
 	} else {
-		let prefix = '';
-
-		// Put the text in a mapping indented one step less than the text,
-		// matching where `yaml` writes it.
-		if (indent.length > 2) {
-			prefix = `_:\n${' '.repeat(indent.length - 2)}`;
-			expectedValues.unshift('_');
-		}
-
-		source = implicitKey ? `${prefix}${text}: _` : `${prefix}_: ${text}`;
+		source = implicitKey ? `${text}: _` : `_: ${text}`;
 
 		if (!implicitKey) {
-			expectedValues.unshift('_');
+			expected.unshift('_');
+		}
+
+		// Match the indentation where the writer places the mapping.
+		if (indent.length > 2) {
+			source = `_:\n${indent.slice(2)}${source}`;
+			expected.unshift('_');
 		}
 	}
 
 	// Include the document’s final line break in case the block scalar
 	// preserves trailing line breaks.
 	const document = parseDocument(`${source}\n`, READ_BACK_OPTIONS);
-	const values: unknown[] = [];
+	let matches = document.errors.length === 0;
 
 	visit(document, {
 		Scalar(_key, node) {
-			values.push(node.value);
+			matches &&= expected.length > 0 && node.value === expected.shift();
 		},
 	});
 
-	return (
-		document.errors.length === 0 &&
-		values.length === expectedValues.length &&
-		values.every((readValue, index) => readValue === expectedValues[index])
-	);
+	return matches && expected.length === 0;
 }
 
 /**

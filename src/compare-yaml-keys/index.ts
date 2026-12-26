@@ -56,7 +56,7 @@ export default function createYAMLKeyComparator() {
  */
 function normalizeNumericSource(source: string, format?: string): string {
 	const sign = source.startsWith('-') ? '-' : '';
-	let unsigned = source
+	const unsigned = source
 		.replace(/^[-+]/, '')
 		.replaceAll('_', '')
 		.toLowerCase();
@@ -74,14 +74,8 @@ function normalizeNumericSource(source: string, format?: string): string {
 			format === 'OCT' ? unsigned.replace(/^0o?/, '0o') : unsigned;
 		coefficient = BigInt(literal).toString();
 	} else {
-		const separator = unsigned.indexOf('e');
-
-		if (separator !== -1) {
-			exponent = BigInt(unsigned.slice(separator + 1));
-			unsigned = unsigned.slice(0, separator);
-		}
-
-		const [whole, fraction = ''] = unsigned.split('.');
+		const [mantissa, power] = unsigned.split('e');
+		const [whole, fraction = ''] = mantissa!.split('.');
 		const integer =
 			format === 'TIME'
 				? whole!
@@ -90,7 +84,7 @@ function normalizeNumericSource(source: string, format?: string): string {
 				: whole;
 
 		coefficient = `${integer}${fraction}`;
-		exponent -= BigInt(fraction.length);
+		exponent = BigInt(power ?? 0) - BigInt(fraction.length);
 	}
 
 	coefficient = coefficient.replace(/^0+/, '');

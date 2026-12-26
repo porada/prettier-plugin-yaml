@@ -50,11 +50,13 @@ export function createPriorParserResolver(
 				continue;
 			}
 
-			assertCompatibleParser(
-				selectedName,
-				parser,
-				currentParser.astFormat
-			);
+			const expected = currentParser.astFormat;
+
+			if (parser.astFormat !== expected) {
+				throw new TypeError(
+					`[prettier-plugin-yaml] Unsupported AST format for the \`${selectedName}\` parser. Expected \`${expected}\`, received \`${parser.astFormat}\``
+				);
+			}
 
 			// Keep explicit overrides even when the caller copies the options.
 			return {
@@ -88,24 +90,11 @@ export function createPriorParserResolver(
 }
 
 /**
- * Throws when a parser’s AST format is incompatible with this plugin.
- */
-function assertCompatibleParser(
-	name: string,
-	parser: Parser,
-	expectedAstFormat: string
-): void {
-	if (parser.astFormat !== expectedAstFormat) {
-		throw new TypeError(
-			`[prettier-plugin-yaml] Unsupported AST format for the \`${name}\` parser. Expected \`${expectedAstFormat}\`, received \`${parser.astFormat}\``
-		);
-	}
-}
-
-/**
- * Calls the earlier parser’s hook with its own options. Preserves explicit
- * location overrides across hooks and uses the successful parser’s location
- * functions for its AST.
+ * Adjusts the shared options in place before calling the earlier parser’s hook.
+ * Restores the plugin list even if the hook throws.
+ *
+ * Each location function reverts unless the hook changes it or parsing
+ * succeeds. Explicit overrides carry over between hooks.
  */
 export async function callPriorParser(
 	name: ParserHookName,
@@ -127,48 +116,49 @@ export async function callPriorParser(
 		);
 	}
 
+	const { parser } = prior;
 	const { locEnd, locStart, plugins } = options;
-	const delegatedLocEnd = prior.locEnd ?? prior.parser.locEnd;
-	const delegatedLocStart = prior.locStart ?? prior.parser.locStart;
+	const original = { locEnd, locStart };
+	const delegated = {
+		locEnd: prior.locEnd ?? parser.locEnd,
+		locStart: prior.locStart ?? parser.locStart,
+	};
 	let parsed = false;
 
 	prior.active = true;
 
 	try {
-		options.locEnd = delegatedLocEnd;
-		options.locStart = delegatedLocStart;
+		Object.assign(options, delegated);
 		options.plugins = prior.plugins;
 
-		const hook = prior.parser[name];
+		const hook = parser[name];
 
 		if (typeof hook === 'function') {
 			if (name === 'preprocess') {
-				return await Reflect.apply(hook, prior.parser, [text, options]);
+				return await Reflect.apply(hook, parser, [text, options]);
 			}
 
 			// Parsers can read options from the second or third argument.
 			const result = await Reflect.apply(
 				hook as ParseWithCompatibility,
-				prior.parser,
+				parser,
 				[text, options, options]
 			);
+
 			parsed = true;
+
 			return result;
 		}
 	} finally {
 		prior.active = false;
 		options.plugins = plugins;
 
-		if (options.locEnd !== delegatedLocEnd) {
-			prior.locEnd = options.locEnd;
-		} else if (!parsed) {
-			options.locEnd = locEnd;
-		}
-
-		if (options.locStart !== delegatedLocStart) {
-			prior.locStart = options.locStart;
-		} else if (!parsed) {
-			options.locStart = locStart;
+		for (const key of ['locEnd', 'locStart'] as const) {
+			if (options[key] !== delegated[key]) {
+				prior[key] = options[key];
+			} else if (!parsed) {
+				options[key] = original[key];
+			}
 		}
 	}
 

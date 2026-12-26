@@ -9,9 +9,12 @@ function preprocess(
 	text: string,
 	options: Partial<ParserOptions> & PluginOptions = {}
 ): string {
+	const settings = options as ParserOptions & PluginOptions;
+
 	return preprocessYAML(
 		text,
-		options as unknown as ParserOptions & PluginOptions
+		settings,
+		createPreprocessState(text, settings)
 	);
 }
 
@@ -435,7 +438,11 @@ test('stringifies numeric scalars without source text', async () => {
 	try {
 		const { default: preprocessWithoutSource } = await import('./index.ts');
 		const options = {} as unknown as ParserOptions;
-		const output = preprocessWithoutSource(input, options);
+		const output = preprocessWithoutSource(
+			input,
+			options,
+			createPreprocessState(input, options)
+		);
 
 		expect(output).toBe('foo: 1\nbar: 0.5\n');
 	} finally {
@@ -528,6 +535,12 @@ test('omits the end marker after an ordinary root string before a comment', () =
 	const input = '"foo"\n\n# Comment\n---\nbar: 1\n';
 
 	expect(preprocess(input)).toBe('foo\n# Comment\n---\nbar: 1\n');
+});
+
+test('omits the end marker after a single-line value with a trailing space', () => {
+	const input = 'foo: "bar "\n\n# Comment\n---\nbaz: 1\n';
+
+	expect(preprocess(input)).toBe(input);
 });
 
 test('preserves numeric precision in YAML 1.1 documents', () => {
@@ -685,6 +698,7 @@ bar: "false"
 
 test.each([
 	{ input: '? foo\n', output: 'foo: "null"\n' },
+	{ input: 'foo: # Comment\n', output: 'foo: "null" # Comment\n' },
 	{ input: '{ foo }\n', output: '{ foo: "null" }\n' },
 	{ input: '!!omap\n- ? foo\n', output: '!!omap\n- foo: "null"\n' },
 	{ input: '!!pairs\n- ? foo\n', output: '!!pairs\n- foo: "null"\n' },
@@ -931,11 +945,14 @@ test('omits the source location when the YAML parser supplies no position', asyn
 
 	try {
 		const { default: preprocessYAMLWithMock } = await import('./index.ts');
+		const input = 'foo: bar\n';
+		const options = {} as ParserOptions & PluginOptions;
 
 		const error = getSyntaxError(() =>
 			preprocessYAMLWithMock(
-				'foo: bar\n',
-				{} as ParserOptions & PluginOptions
+				input,
+				options,
+				createPreprocessState(input, options)
 			)
 		);
 
@@ -960,7 +977,13 @@ test('preserves distinct numeric mapping keys in YAML 1.1 documents', () => {
 	expect(output).toBe(input);
 });
 
-test('preserves NaN mapping keys in YAML documents', () => {
+test('keeps a numeric key distinct from a following `NaN` key in YAML 1.1', () => {
+	const input = '%YAML 1.1\n---\n0: foo\n.: bar\n';
+
+	expect(preprocess(input)).toBe(input);
+});
+
+test('preserves `NaN` mapping keys in YAML documents', () => {
 	const yaml11Input = '%YAML 1.1\n---\n.nan: foo\n.nan: bar\n';
 	const yaml12Input = '%YAML 1.2\n---\n.nan: foo\n.nan: bar\n';
 

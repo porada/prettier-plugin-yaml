@@ -1848,12 +1848,6 @@ test.each([
 	{
 		filepath: '.prettierrc',
 		input: '{foo: "true/**/"}\n',
-		options: { yamlQuoteValues: true },
-		output: '{ "foo": "true/**/" }\n',
-	},
-	{
-		filepath: '.prettierrc',
-		input: '{foo: "true/**/"}\n',
 		options: {},
 		output: '{ foo: true/**/ }\n',
 	},
@@ -1934,6 +1928,35 @@ test.each([
 	async ({ filepath, input, options, output: expectedOutput }) => {
 		const formatOptions = {
 			filepath,
+			parser: 'yaml' as const,
+			plugins: [pluginYAML],
+			...options,
+		};
+
+		const output = await format(input, formatOptions);
+
+		expect(output).toBe(expectedOutput);
+		await expect(format(output, formatOptions)).resolves.toBe(output);
+		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
+	}
+);
+
+test.each([
+	{
+		input: '{foo: "true/**/"}\n',
+		options: { yamlQuoteValues: true },
+		output: '{ "foo": "true/**/" }\n',
+	},
+	{
+		input: '{"foo": "bar: // baz"}\n',
+		options: { singleQuote: true },
+		output: '{ "foo": "bar: // baz" }\n',
+	},
+])(
+	'keeps JSON formatting for comment markers in quoted strings',
+	async ({ input, options, output: expectedOutput }) => {
+		const formatOptions = {
+			filepath: '.prettierrc',
 			parser: 'yaml' as const,
 			plugins: [pluginYAML],
 			...options,

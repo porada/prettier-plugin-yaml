@@ -196,7 +196,7 @@ test.each([
 	['0', '.nan', '1.1'],
 	['0', '.nan', '1.2'],
 ] as const)(
-	'preserves NaN mapping keys when comparing `%s` with `%s` in YAML %s documents',
+	'preserves `NaN` mapping keys when comparing `%s` with `%s` in YAML %s documents',
 	(left, right, version) => {
 		const leftNode = parseDocument(left, { version }).contents;
 		const rightNode = parseDocument(right, { version }).contents;
@@ -207,7 +207,7 @@ test.each([
 );
 
 test.each(['.', '0_', '0b_', '0x_', 'e1'])(
-	'preserves YAML 1.1 numeric key `%s` that resolves to NaN',
+	'preserves YAML 1.1 numeric key `%s` that resolves to `NaN`',
 	(key) => {
 		const leftNode = parseDocument(key, { version: '1.1' }).contents;
 		const rightNode = parseDocument('.nan', { version: '1.1' }).contents;

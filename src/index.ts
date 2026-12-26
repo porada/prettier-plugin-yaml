@@ -1,9 +1,4 @@
-import type {
-	ChoiceSupportOption,
-	Parser,
-	ParserOptions,
-	Plugin,
-} from 'prettier';
+import type { ChoiceSupportOption, Parser, Plugin } from 'prettier';
 import type { PluginOptions } from './types/index.d.ts';
 import { parsers as prettierParsers } from 'prettier/plugins/yaml';
 import {
@@ -14,15 +9,13 @@ import preprocessYAML, {
 	createPreprocessState,
 } from './preprocess-yaml/index.ts';
 
-/**
- * Creates a parser that delegates to the nearest earlier parser or, if none
- * exists, to Prettier’s native parser. It rejects incompatible AST formats.
- */
-function createParser(): Parser {
-	async function parse(
-		text: string,
-		options: ParserOptions
-	): Promise<unknown> {
+const yaml: Parser = {
+	...prettierParsers.yaml,
+	// Distinct defaults let the resolver tell when an earlier parser explicitly
+	// chose the native location functions.
+	locEnd: prettierParsers.yaml.locEnd.bind(prettierParsers.yaml),
+	locStart: prettierParsers.yaml.locStart.bind(prettierParsers.yaml),
+	async parse(text, options) {
 		const prior = await resolvePriorParser(options);
 
 		return callPriorParser(
@@ -32,12 +25,8 @@ function createParser(): Parser {
 			prior,
 			prettierParsers.yaml
 		);
-	}
-
-	async function preprocess(
-		text: string,
-		options: ParserOptions
-	): Promise<string> {
+	},
+	async preprocess(text, options) {
 		const state = createPreprocessState(text, options);
 		const prior = await resolvePriorParser(options);
 		const input = await callPriorParser(
@@ -49,25 +38,12 @@ function createParser(): Parser {
 		);
 
 		return preprocessYAML((input ?? text) as string, options, state);
-	}
+	},
+};
 
-	// Distinct defaults let the resolver tell when an earlier parser explicitly
-	// chose the native location functions.
-	const parser = {
-		...prettierParsers.yaml,
-		locEnd: prettierParsers.yaml.locEnd.bind(prettierParsers.yaml),
-		locStart: prettierParsers.yaml.locStart.bind(prettierParsers.yaml),
-		parse,
-		preprocess,
-	};
-	const resolvePriorParser = createPriorParserResolver(parser);
+const resolvePriorParser = createPriorParserResolver(yaml);
 
-	return parser;
-}
-
-export const parsers = {
-	yaml: createParser(),
-} satisfies NonNullable<Plugin['parsers']>;
+export const parsers = { yaml } satisfies NonNullable<Plugin['parsers']>;
 
 export const options = {
 	yamlBlockStyle: {
