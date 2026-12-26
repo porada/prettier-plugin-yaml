@@ -1139,6 +1139,11 @@ test.each([
 		options: { yamlQuoteKeys: true },
 	},
 	{
+		context: 'a blank line after a nested empty value',
+		input: `r:\n  x:\n\n${'a'.repeat(1021)}:\n  b: 1\n`,
+		options: { yamlQuoteKeys: true },
+	},
+	{
 		context: 'an empty item at the end of a sequence',
 		input: `%YAML 1.1\n---\nr:\n  - 1\n  -\n${'a'.repeat(1020)}\u2028: 1\n`,
 		options: {},
@@ -1166,29 +1171,47 @@ test.each([
 	}
 );
 
-test('uses block style once Prettier drops an empty value’s colon', async () => {
-	const warn = spyOnWarnings();
-	const key = 'a'.repeat(1024);
-	const input = `{ x: , ${key}: 1 }\n`;
-	const options = {
-		parser: 'yaml',
-		plugins: [pluginYAML],
-		yamlCollectionStyle: 'block' as const,
-	};
-	const plain = await format(input, { parser: 'yaml' });
+test.each([
+	{
+		input: `{ x: , ${'a'.repeat(1024)}: 1 }\n`,
+		output: `x: null\n${'a'.repeat(1024)}: 1\n`,
+		removed: 'an empty value’s colon',
+	},
+	{
+		input: `{ r: { x:\n\n},\n\n${'a'.repeat(1022)}: { b: 1 } }\n`,
+		output: `r:\n  x:\n\n${'a'.repeat(1022)}:\n  b: 1\n`,
+		removed: 'a blank line after a nested empty value',
+	},
+])(
+	'uses block style once Prettier drops $removed',
+	async ({ input, output }) => {
+		const warn = spyOnWarnings();
+		const options = {
+			parser: 'yaml',
+			plugins: [pluginYAML],
+			yamlCollectionStyle: 'block' as const,
+		};
+		const plain = await format(input, { parser: 'yaml' });
 
-	const first = await format(input, options);
-	const second = await format(first, options);
+		const first = await format(input, options);
+		const second = await format(first, options);
 
-	expect(first).toBe(plain);
-	expect(second).toBe(`x: null\n${key}: 1\n`);
-	await expect(format(second, options)).resolves.toBe(second);
-	expect(parseYAML(first)).toStrictEqual(parseYAML(input));
-	expect(parseYAML(second)).toStrictEqual(parseYAML(input));
-	expect(warn).toHaveBeenCalledTimes(1);
-});
+		expect(first).toBe(plain);
+		expect(second).toBe(output);
+		await expect(format(second, options)).resolves.toBe(second);
+		expect(parseYAML(first)).toStrictEqual(parseYAML(input));
+		expect(parseYAML(second)).toStrictEqual(parseYAML(input));
+		expect(warn).toHaveBeenCalledTimes(1);
+	}
+);
 
 test.each([
+	{
+		context: 'a blank line after a nested non-empty value',
+		input: `r:\n  x: 1\n\n${'a'.repeat(1021)}:\n  b: 1\n`,
+		options: { yamlQuoteKeys: true },
+		output: `"r":\n  "x": 1\n\n"${'a'.repeat(1021)}":\n  "b": 1\n`,
+	},
 	{
 		context: 'a key after a written null value',
 		input: `{ x, ${'a'.repeat(1022)}: 1 }\n`,

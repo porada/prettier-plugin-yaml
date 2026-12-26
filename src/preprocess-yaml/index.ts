@@ -528,12 +528,13 @@ export default function preprocessYAML(
 		)
 		.join('');
 
-	// Let the parser measure long keys. After an empty value, line breaks and
-	// indentation can count toward the next key’s length.
+	// After an empty value, `yaml` can include line breaks and indentation in
+	// the next key’s length. This check counts the colon in place of the first
+	// line break in each run.
 	if (
 		output.length > MAX_IMPLICIT_KEY_LENGTH &&
 		output
-			.split('\n')
+			.split(/(?<!\n)\n/)
 			.some((line) => line.length > MAX_IMPLICIT_KEY_LENGTH) &&
 		parseAllDocuments(output, { uniqueKeys: false }).some(({ errors }) =>
 			errors.some(({ code }) => code === 'KEY_OVER_1024_CHARS')

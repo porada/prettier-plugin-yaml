@@ -97,15 +97,17 @@ Quoting options leave alias nodes intact.
 
 #### Implicit Key Length
 
-In block mappings and single pairs inside flow sequences, `yaml` requires the colon to fall within 1,024 characters of an implicit key’s start. After an empty value, `yaml` can count the line break and indentation before the next key toward the limit.
+In block mappings and single pairs inside flow sequences, `yaml` requires the colon to fall within 1,024 characters of an implicit key’s start. After an empty value, `yaml` can count the line breaks and indentation before the next key toward the limit.
 
 In a block mapping, the plugin silently keeps a plain string key without a tag or anchor unquoted if the quotes alone would exceed that limit. This can happen with a key of 1,023 or 1,024 characters even when a quoting option matches it. The [rules for a leading `U+FEFF`, document markers in root keys, and YAML 1.1 line breaks](#scalar-styles) take precedence.
 
 If the YAML writer produces an overlong implicit key, the plugin discards its edits to the entire stream and passes the input it received after any earlier preprocessing to Prettier. This can happen when quoting a key, converting a flow mapping to block style, or rewriting a braced pair in a flow-style `!!pairs` or `!!omap` sequence. The plugin warns once and includes the file path when available. Each fenced YAML block is a separate stream.
 
-The check covers the YAML the plugin passes to Prettier. Prettier can still push a key past the limit by dropping an explicit key’s `?` marker, widening indentation, or writing CRLF line breaks. The result can fail to parse on the next pass. For example, escaping a YAML 1.1 line break can lengthen a key enough for `yaml` to make it explicit. Prettier can then make it implicit again.
+The check covers the YAML the plugin passes to Prettier. Dropping an explicit key’s `?` marker or widening indentation can push a key past the limit and cause a parse error on the next pass. For example, escaping a YAML 1.1 line break can lengthen a key enough for `yaml` to make it explicit. Prettier can then make it implicit again.
 
-Prettier can drop an empty value’s colon or a tag or anchor inside braces. If the keys then fit, the next pass can apply the plugin’s options.
+Writing CRLF line breaks can also push a key past the limit. Reading the file directly with `yaml` can produce `KEY_OVER_1024_CHARS` even when the next formatting pass succeeds. Prettier normalizes line breaks to LF before parsing.
+
+Prettier can remove blank lines, drop an empty value’s colon, or remove a tag or anchor inside braces. If the keys then fit, the next pass can apply the plugin’s options.
 
 #### Key Collisions
 
