@@ -2752,6 +2752,127 @@ test.each([
 		output: 'foo: |-\n\n  bar\n',
 	},
 	{
+		context: 'a multi-line comment after a line feed with an anchored key',
+		input: 'foo:\n  &key bar: "\\n" # Comment 1\n\n    # Comment 2\n',
+		options: {},
+		output: 'foo:\n  &key bar: "\\n" # Comment 1 # Comment 2\n',
+	},
+	{
+		context:
+			'a multi-line comment after a leading line feed with a tagged key',
+		input: 'foo:\n  !!str bar: "\\nbar" # Comment 1\n    # Comment 2\n',
+		options: {},
+		output: 'foo:\n  !!str bar: "\\nbar" # Comment 1 # Comment 2\n',
+	},
+	{
+		context: 'line breaks in a value comment after an ordinary key',
+		input: 'foo:\n  bar: "\\n" # Comment 1\n    # Comment 2\n',
+		options: {},
+		output: 'foo:\n  bar:\n    "\\n"\n    # Comment 1\n    # Comment 2\n',
+	},
+	{
+		context:
+			'an omitted value after a commented block key with flow style requested',
+		input: '? |- # Comment\n  foo\n:\nbar: 1\n',
+		options: { yamlCollectionStyle: 'flow' },
+		output: 'foo: # Comment\nbar: 1\n',
+	},
+	{
+		context: 'an empty block value after a commented block key',
+		input: '? |- # Comment\n  foo\n: |\nbar: 1\n',
+		options: {},
+		output: 'foo:\n  # Comment\n  |\n\nbar: 1\n',
+	},
+	{
+		context: 'an empty `!!binary` block after a commented block key',
+		input: '? |- # Comment\n  foo\n: !!binary |\nbar: 1\n',
+		options: {},
+		output: 'foo:\n  # Comment\n  !!binary |\n\nbar: 1\n',
+	},
+	{
+		context: 'a leading line feed after a commented folded key',
+		input: '? >- # Comment\n  foo\n: "\\nbar"\n',
+		options: {},
+		output: 'foo:\n  # Comment\n  |-\n\n  bar\n',
+	},
+	{
+		context: 'a commented empty block key in flow style',
+		input: '? |- # Comment\n: "\\nbar"\n',
+		options: { yamlCollectionStyle: 'flow' },
+		output: '{ "":\n    # Comment\n    "\\nbar" }\n',
+	},
+	{
+		context: 'the order of comments on a block key and its value',
+		input: '? |- # Comment 1\n  foo\n: # Comment 2\n  |\n  bar\n',
+		options: {},
+		output: 'foo:\n  # Comment 1\n  # Comment 2\n  |\n  bar\n',
+	},
+	{
+		context:
+			'an inline `prettier-ignore` on a block key without activating it',
+		input: '? |- # prettier-ignore\n  foo\n: |\nbar: 1\n',
+		options: { yamlQuoteKeys: true },
+		output: '"foo": "" # prettier-ignore\n"bar": 1\n',
+	},
+	{
+		context: 'an inline ignore comment when the value has its own comment',
+		input: '? |- # prettier-ignore\n  foo\n: bar # Comment\nbaz: "qux"\n',
+		options: {},
+		output: 'foo: bar # prettier-ignore # Comment\nbaz: qux\n',
+	},
+	{
+		context: 'an inline ignore comment when a pattern quotes a block value',
+		input: '? |- # prettier-ignore\n  foo\n: |-\n  bar\n  baz\nqux: "quux"\n',
+		options: { yamlQuoteValuesMatching: '^bar' },
+		output: 'foo: "bar\\nbaz" # prettier-ignore\nqux: quux\n',
+	},
+	{
+		context: 'an inline ignore comment with a multi-line value comment',
+		input: 'foo:\n  ? &key |- # prettier-ignore\n    bar\n  : "\\n" # Comment 1\n\n    # Comment 2\n',
+		options: {},
+		output: 'foo:\n  &key bar: "\\n" # prettier-ignore # Comment 1 # Comment 2\n',
+	},
+	{
+		context:
+			'a leading blank line after an inline ignore comment with an explicit block style',
+		input: '? |- # prettier-ignore\n  foo\n: |-\n\n  bar\n',
+		options: { yamlBlockStyle: 'literal' },
+		output: 'foo: "\\nbar" # prettier-ignore\n',
+	},
+	{
+		context:
+			'a multi-line comment when an inline ignore marker moves to the value',
+		input: '? |- # prettier-ignore\n  foo\n: bar # Comment 1\n    # Comment 2\n',
+		options: {},
+		output: 'foo: bar # prettier-ignore # Comment 1 # Comment 2\n',
+	},
+	{
+		context:
+			'a leading blank line when an inline ignore marker shares a comment line',
+		input: 'foo: "\\nbar" # prettier-ignore # Comment\n',
+		options: { yamlBlockStyle: 'literal' },
+		output: 'foo: "\\nbar" # prettier-ignore # Comment\n',
+	},
+	{
+		context:
+			'a leading blank line when another comment follows an inline ignore marker',
+		input: 'foo: "\\nbar" # prettier-ignore\u00A0\n  # Comment\n',
+		options: { yamlBlockStyle: 'folded' },
+		output: 'foo:\n  "\\nbar"\n  # prettier-ignore\u00A0\n  # Comment\n',
+	},
+	{
+		context: 'an inline ignore comment before a quoted leading line feed',
+		input: '? |- # prettier-ignore\n  foo\n: "\\nbar"\n',
+		options: {},
+		output: 'foo: "\\nbar" # prettier-ignore\n',
+	},
+	{
+		context: 'the header of a folded value after an inline ignore comment',
+		input: '? |- # prettier-ignore\n  foo\n: >-\n  bar\n\n  baz\n',
+		options: {},
+		output: 'foo: >- # prettier-ignore\n  bar\n\n  baz\n',
+	},
+	{
 		context: 'header comments on empty and non-empty block values',
 		input: 'foo: !!int > # Comment 1\nbar: | # Comment 2\n  baz\n',
 		options: {},

@@ -164,7 +164,7 @@ export default function preprocessYAML(
 		parseOptions
 	);
 
-	if (documents.some(hasPrettierIgnore)) {
+	if (documents.some(prepareComments)) {
 		return text;
 	}
 
@@ -295,8 +295,8 @@ export default function preprocessYAML(
 			}
 		},
 		Scalar(key, node, path) {
-			const { type, value } = node;
-			const isBlock = type === BLOCK_FOLDED || type === BLOCK_LITERAL;
+			const { comment, type, value } = node;
+			const isBlock = isBlockScalar(node);
 			const isString = typeof value === 'string';
 			const multiline = isString && value.includes('\n');
 			const hasTrailingWhitespace =
@@ -420,8 +420,14 @@ export default function preprocessYAML(
 						path.filter(isCollection).length > 1));
 
 			// If a trailing comment moves to the block header, Prettier can add
-			// a blank line on every pass.
-			//
+			// a blank line on every pass. Inline ignore markers must stay inline.
+			const commentedBlankLine =
+				typeof comment === 'string' && /^[\t ]*\n/u.test(value);
+			const protectInlineIgnore =
+				!isKey &&
+				commentedBlankLine &&
+				/^\s*prettier-ignore\s*(?:#|\n|$)/u.test(comment);
+
 			// Prettier can also change trailing whitespace in block keys and
 			// front matter. The parser can’t tell front matter from fenced
 			// code, so protect the last value in both.
@@ -429,9 +435,31 @@ export default function preprocessYAML(
 				(type === QUOTE_DOUBLE || type === QUOTE_SINGLE) &&
 				(isKey || !yamlBlockStyle) &&
 				((hasTrailingWhitespace && (isKey || node === lastValue)) ||
-					(node.comment && /^[\t ]*\n/u.test(value)));
+					commentedBlankLine);
 
-			if (!inFlow && (protectLeadingSpaces || protectQuotedWhitespace)) {
+			if (
+				!inFlow &&
+				(protectInlineIgnore ||
+					protectLeadingSpaces ||
+					protectQuotedWhitespace)
+			) {
+				// An anchor or tag on the key can make Prettier detach a
+				// multi-line comment. On the next pass, the value can lose
+				// its quotes and gain extra line breaks.
+				const pair = path.at(-1);
+
+				if (
+					!isKey &&
+					isPair(pair) &&
+					isScalar(pair.key) &&
+					(pair.key.anchor !== undefined ||
+						pair.key.tag !== undefined) &&
+					commentedBlankLine &&
+					comment.includes('\n')
+				) {
+					node.comment = comment.replaceAll(/\n+/gu, ' #');
+				}
+
 				// With `proseWrap: 'preserve'`, Prettier can drop the `?` and
 				// put the colon inside the last comment line.
 				if (
@@ -598,6 +626,15 @@ function getEmptyScalar(node: unknown): Scalar | undefined {
 			(node.value instanceof Uint8Array && node.value.length === 0))
 		? node
 		: undefined;
+}
+
+/**
+ * Checks the source style independently of the scalar’s parsed value.
+ */
+function isBlockScalar(node: Scalar): boolean {
+	return (
+		node.type === Scalar.BLOCK_FOLDED || node.type === Scalar.BLOCK_LITERAL
+	);
 }
 
 /**
@@ -854,14 +891,45 @@ function createSyntaxError(
 }
 
 /**
- * Checks the document and its nodes for a `prettier-ignore` directive.
+ * Places key comments before choosing collection styles. Returns whether a
+ * `prettier-ignore` directive requires preserving the original stream.
  */
-function hasPrettierIgnore(
+function prepareComments(
 	document: ReturnType<typeof parseAllDocuments>[number]
 ): boolean {
 	let hasIgnoreComment = hasPrettierIgnoreComment(document);
 
 	visit(document, {
+		Pair(_index, { key, value }) {
+			// A block key loses its header when it becomes an implicit key.
+			// Put the comment before the value. On the value’s header it can
+			// make Prettier add a blank line to the value on each pass.
+			if (
+				!isScalar(key) ||
+				!isBlockScalar(key) ||
+				!key.comment ||
+				!isScalar(value) ||
+				(typeof value.value !== 'string' && !isBlockScalar(value))
+			) {
+				return;
+			}
+
+			if (value.commentBefore) {
+				value.commentBefore = `${key.comment}\n${value.commentBefore}`;
+			} else if (
+				hasPrettierIgnoreComment({ commentBefore: key.comment })
+			) {
+				// Keep the marker inline. If a comment spans lines, the
+				// writer can detach it from the value on the next pass.
+				value.comment = value.comment
+					? `${key.comment} #${value.comment.replaceAll(/\n+/gu, ' #')}`
+					: key.comment;
+			} else {
+				value.commentBefore = key.comment;
+			}
+
+			key.comment = undefined;
+		},
 		Node(_key, node) {
 			if (hasPrettierIgnoreComment(node)) {
 				hasIgnoreComment = true;
