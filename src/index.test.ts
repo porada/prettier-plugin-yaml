@@ -1340,6 +1340,49 @@ test.each([
 	}
 );
 
+test.each([
+	{ key: 'a'.repeat(1023), context: 'a quoted key' },
+	{ key: `&k ${'a'.repeat(1020)}`, context: 'an anchored key' },
+	{ key: `!!str ${'a'.repeat(1018)}`, context: 'a tagged key' },
+])(
+	'counts the spelling of $context in a YAML 1.1 flow mapping',
+	async ({ key }) => {
+		const warn = spyOnWarnings();
+		const input = `%YAML 1.1\n---\n${key}: foo\n`;
+		const options = {
+			parser: 'yaml',
+			plugins: [pluginYAML],
+			yamlCollectionStyle: 'flow' as const,
+			yamlQuoteKeys: true,
+		};
+		const plain = await format(input, { parser: 'yaml' });
+		const output = await format(input, options);
+
+		expect(output).toBe(plain);
+		expect(warn).toHaveBeenCalledExactlyOnceWith(
+			'[prettier-plugin-yaml] Skipped YAML formatting options because an implicit key would exceed the 1024-character limit'
+		);
+		await expect(format(output, options)).resolves.toBe(output);
+	}
+);
+
+test('counts Unicode characters in a YAML 1.1 flow key', async () => {
+	const warn = spyOnWarnings();
+	const key = '🌸'.repeat(1022);
+	const input = `%YAML 1.1\n---\n{ ${key}: foo }\n`;
+	const options = {
+		parser: 'yaml',
+		plugins: [pluginYAML],
+		printWidth: 3000,
+		yamlQuoteKeys: true,
+	};
+	const output = await format(input, options);
+
+	expect(output).toBe(`%YAML 1.1\n---\n{ "${key}": foo }\n`);
+	await expect(format(output, options)).resolves.toBe(output);
+	expect(warn).not.toHaveBeenCalled();
+});
+
 test('warns once when several keys would exceed the limit in flow style', async () => {
 	const warn = spyOnWarnings();
 	const input = `!!pairs\n- ${'a'.repeat(1023)}: foo\n- ${'b'.repeat(1023)}: bar\n`;
@@ -2541,6 +2584,132 @@ test('quotes matching tagged strings and converts only untagged scalars to strin
 		'!!int 12: !!bool true\n"13": "false"\n!Ref "foo": !!str "bar"\n'
 	);
 	await expect(format(output, options)).resolves.toBe(output);
+});
+
+test.each([
+	{
+		context: 'a leading space',
+		input: 'foo: !!int |2-\n   \t\n',
+		output: 'foo: !!int " \\t"\n',
+		settings: {},
+	},
+	{
+		context: 'a leading space with single quotes enabled',
+		input: 'foo: !!float |2-\n   \t\n',
+		output: "foo: !!float ' \t'\n",
+		settings: { singleQuote: true },
+	},
+	{
+		context: 'an escaped tab in YAML 1.1 with single quotes enabled',
+		input: '%YAML 1.1\n---\nfoo: !!int |2-\n   \t\n',
+		output: '%YAML 1.1\n---\nfoo: !!int " \\t"\n',
+		settings: { singleQuote: true },
+	},
+	{
+		context: 'a tab after the block indentation',
+		input: 'foo: !!int "- bar\\n\\tbaz\\nqux"\n',
+		output: 'foo: !!int |-\n  - bar\n  \tbaz\n  qux\n',
+		settings: {},
+	},
+	{
+		context: 'a tab inside literal content',
+		input: 'foo: !!int " bar\\tbaz\\nqux"\n',
+		output: 'foo: !!int |2-\n   bar\tbaz\n  qux\n',
+		settings: {},
+	},
+	{
+		context: 'a tab in a header comment',
+		input: 'foo: !!int "- bar\\nbaz" # foo\tbar\n',
+		output: 'foo: !!int |- # foo\tbar\n  - bar\n  baz\n',
+		settings: {},
+	},
+	{
+		context: 'a tab inside plain text',
+		input: 'foo: !!int "bar\\tbaz\\nqux"\n',
+		output: 'foo: !!int bar\tbaz\n\n  qux\n',
+		settings: {},
+	},
+	{
+		context: 'a blank line before a tab',
+		input: '%YAML 1.1\n---\nfoo: !!timestamp |2+\n   \n  \t\n',
+		output: '%YAML 1.1\n---\nfoo: !!timestamp "\\ \\n\\t\\n"\n',
+		settings: {},
+	},
+	{
+		context: 'tabs in a folded block',
+		input: 'foo: !!float >-\n  \t\n  \t\n  1\n',
+		output: 'foo: !!float |-\n  \t\n  \t\n  1\n',
+		settings: {},
+	},
+	{
+		context: 'tabs in a set key',
+		input: '!!set\n? !!int |-\n  \t\n  \t\n  foo\n',
+		output: '!!set\n? !!int "\\t\\n\\t\\nfoo"\n',
+		settings: { yamlBlockStyle: 'folded' as const },
+	},
+	{
+		context: 'tabs in a bare mapping key',
+		input: '? !!int |-\n  \t\n  \t\n  foo\n',
+		output: '!!int "\\t\\n\\t\\nfoo":\n',
+		settings: { yamlBlockStyle: 'folded' as const },
+	},
+	{
+		context: 'tabs when folding a literal block',
+		input: 'foo: !!float |-\n  \t\n  \t\n  1\n',
+		output: 'foo: !!float "\\t\\n\\t\\n1"\n',
+		settings: { yamlBlockStyle: 'folded' as const },
+	},
+])(
+	'preserves $context in an unresolved tagged string',
+	async ({ input, output: expectedOutput, settings }) => {
+		const options = { parser: 'yaml', plugins: [pluginYAML], ...settings };
+		const output = await format(input, options);
+
+		expect(output).toBe(expectedOutput);
+		await expect(format(output, options)).resolves.toBe(output);
+		expect(parseYAML(output)).toStrictEqual(parseYAML(input));
+	}
+);
+
+test('keeps quotes stable for a YAML 1.1 block key with a leading space and comma', async () => {
+	const input = '%YAML 1.1\n---\nfoo:\n  ? |2-\n     bar,baz\\c\n  : qux\n';
+	const options = {
+		parser: 'yaml',
+		plugins: [pluginYAML],
+		singleQuote: true,
+		tabWidth: 4,
+	};
+	const output = await format(input, options);
+
+	expect(output).toBe('%YAML 1.1\n---\nfoo:\n    " bar,baz\\\\c": qux\n');
+	await expect(format(output, options)).resolves.toBe(output);
+	expect(parseYAML(output)).toStrictEqual(parseYAML(input));
+});
+
+test('leaves an omitted YAML 1.2 flow value empty before a comma', async () => {
+	const input = '{ foo: , bar: baz }\n';
+	const options = { parser: 'yaml', plugins: [pluginYAML] };
+	const output = await format(input, options);
+
+	expect(output).toBe('{ foo, bar: baz }\n');
+	await expect(format(output, options)).resolves.toBe(output);
+});
+
+test('quotes long YAML 1.2 flow keys without applying the YAML 1.1 limit', async () => {
+	const warn = spyOnWarnings();
+	const key = 'a'.repeat(1030);
+	const input = `{ ${key}: foo }\n`;
+	const options = {
+		parser: 'yaml',
+		plugins: [pluginYAML],
+		printWidth: 2000,
+		yamlQuoteKeys: true,
+	};
+	const output = await format(input, options);
+
+	expect(output).toBe(`{ "${key}": foo }\n`);
+	await expect(format(output, options)).resolves.toBe(output);
+	expect(warn).not.toHaveBeenCalled();
 });
 
 test('restyles strings with a custom or unresolved built-in tag', async () => {

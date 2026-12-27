@@ -1,7 +1,7 @@
 import type { ParserOptions } from 'prettier';
 import type * as YAML from 'yaml';
 import type { PluginOptions } from '../types/index.ts';
-import { expect, test, vi } from 'vite-plus/test';
+import { expect, onTestFinished, test, vi } from 'vite-plus/test';
 import { parseAllDocuments, parseDocument, YAMLParseError } from 'yaml';
 import preprocessYAML, { createPreprocessState } from './index.ts';
 
@@ -1337,4 +1337,162 @@ bar: !!binary SGVsbG8=
 	expect(parseDocument(output).toJS()).toStrictEqual(
 		parseDocument(input).toJS()
 	);
+});
+
+test.each([
+	{
+		context: 'a tab in a requested literal block',
+		input: 'foo: "bar\\tbaz\\nqux"',
+		output: 'foo: |-\n  bar\tbaz\n  qux',
+		options: { yamlBlockStyle: 'literal' as const },
+	},
+	{
+		context: 'a tab in a value',
+		input: 'foo: "bar\\tbaz"',
+		output: 'foo: "bar\\tbaz"',
+		options: {},
+	},
+	{
+		context: 'an implicit timestamp key and value',
+		input: '2001-12-15\t00:00:00: 2001-12-15\t00:00:00.123456',
+		output: '!!timestamp "2001-12-15\\t00:00:00": !!timestamp "2001-12-15\\t00:00:00.123456"',
+		options: {},
+	},
+	{
+		context: 'explicit keys in a block set',
+		input: '!!set\n? "foo,bar"\n? baz[0]',
+		output: '!!set\n? foo,bar\n? baz[0]',
+		options: {},
+	},
+	{
+		context: 'a tab after leading spaces',
+		input: '|2-\n   foo\tbar',
+		output: '" foo\\tbar"',
+		options: { singleQuote: true },
+	},
+	{
+		context: 'a timestamp with a tab',
+		input: 'foo: !!timestamp "2001-12-15\\t00:00:00.123456"',
+		output: 'foo: !!timestamp "2001-12-15\\t00:00:00.123456"',
+		options: {},
+	},
+	{
+		context: 'a comma in a block key',
+		input: '{ "foo,bar": baz }',
+		output: '"foo,bar": baz',
+		options: { yamlCollectionStyle: 'block' as const },
+	},
+	{
+		context: 'a bare multi-line key',
+		input: '? "foo\\nbar"',
+		output: '{ "foo\\nbar" }',
+		options: { yamlCollectionStyle: 'flow' as const },
+	},
+	{
+		context: 'an empty value before a comma',
+		input: 'foo:\nbar: baz',
+		output: '{ foo: null, bar: baz }',
+		options: { yamlCollectionStyle: 'flow' as const },
+	},
+	{
+		context: 'an explicit null before a comma',
+		input: '{ foo: ~, bar: baz }',
+		output: '{ foo: ~, bar: baz }',
+		options: {},
+	},
+	{
+		context: 'an empty value in an ordered mapping',
+		input: '!!omap\n- foo:\n- bar: baz',
+		output: '!!omap [ foo: null, bar: baz ]',
+		options: { yamlCollectionStyle: 'flow' as const },
+	},
+	{
+		context: 'an omitted value in a block mapping',
+		input: 'foo:\nbar: baz',
+		output: 'foo:\nbar: baz',
+		options: {},
+	},
+	{
+		context: 'an omitted final value',
+		input: '{ foo: bar, baz: }',
+		output: '{ foo: bar, baz: }',
+		options: {},
+	},
+	{
+		context: 'an anchored empty value',
+		input: '{ foo: &bar , baz: *bar }',
+		output: '{ foo: &bar , baz: *bar }',
+		options: {},
+	},
+	{
+		context: 'a tagged empty value',
+		input: '{ foo: !!null , bar: baz }',
+		output: '{ foo: !!null , bar: baz }',
+		options: {},
+	},
+	{
+		context: 'a comma in a value',
+		input: 'foo: "bar,baz"',
+		output: 'foo: bar,baz',
+		options: {},
+	},
+	{
+		context: 'brackets in a key',
+		input: '"foo[0]": bar',
+		output: '"foo[0]": bar',
+		options: {},
+	},
+	{
+		context: 'braces in a key',
+		input: '"foo{bar}": baz',
+		output: '"foo{bar}": baz',
+		options: {},
+	},
+	{
+		context: 'a tab in an existing literal block',
+		input: 'foo: |-\n  bar\tbaz',
+		output: 'foo: |-\n  bar\tbaz',
+		options: {},
+	},
+	{
+		context: 'a tab on one line with literal style requested',
+		input: 'foo: "bar\\tbaz"',
+		output: 'foo: "bar\\tbaz"',
+		options: { yamlBlockStyle: 'literal' as const },
+	},
+	{
+		context: 'a tab in a flow value with literal style requested',
+		input: '{ foo: "bar\\tbaz\\nqux" }',
+		output: '{ foo: "bar\\tbaz\\nqux" }',
+		options: { yamlBlockStyle: 'literal' as const },
+	},
+	{
+		context: 'a tab in a multi-line string',
+		input: 'foo: "bar\\tbaz\\nqux"',
+		output: 'foo: "bar\\tbaz\\nqux"',
+		options: {},
+	},
+])(
+	'emits valid YAML 1.1 for $context',
+	({ input, options, output: expectedOutput }) => {
+		const header = '%YAML 1.1\n---\n';
+		const output = preprocess(`${header + input}\n`, options);
+
+		expect(output).toBe(`${header + expectedOutput}\n`);
+		expect(preprocess(output, options)).toBe(output);
+	}
+);
+
+test('excludes explicit keys from the YAML 1.1 flow key limit', () => {
+	const warn = vi.spyOn(console, 'warn').mockReturnValue(undefined);
+	onTestFinished(() => {
+		warn.mockRestore();
+	});
+	const input = `%YAML 1.1\n---\n{ ? [${'a'.repeat(1025)}] : "foo" }\n`;
+	const options = {};
+	const output = preprocess(input, options);
+
+	expect(output).toContain(`? [ ${'a'.repeat(1025)} ]`);
+	expect(preprocess(output, options)).toBe(output);
+	expect(warn).not.toHaveBeenCalled();
 });

@@ -36,8 +36,7 @@ const JSON_CONFIG_PATH = /(?:[/\\]|^)\.(?:lintstaged|prettier|stylelint)rc$/;
 // don’t force double quotes.
 const LINE_EDGE_WHITESPACE = /[^\S\t\n ]\n|\n[^\S\t\n ]/;
 
-// In block mappings and flow sequences, count from the start of the implicit
-// key to its colon.
+// Count the characters in the emitted implicit key, including its properties.
 const MAX_IMPLICIT_KEY_LENGTH = 1024;
 
 // Prettier’s JSON parser accepts comments between a sign and the digits.
@@ -50,6 +49,8 @@ const QUOTED_ONLY_CHARACTERS = /[\uFEFF\uFFFE\uFFFF]/;
 // Read scalars as strings. The `yaml` writer quotes strings that would change
 // type, except for `<<` keys that YAML 1.1 can treat as merges.
 const READ_BACK_OPTIONS = { schema: 'failsafe' } as const;
+
+const SOURCE_TAG = /^tag:yaml\.org,2002:(?:float|int|timestamp)$/;
 
 const STABLE_JSON_DECIMAL = /^-?(?:0|[1-9]\d*)(?:\.\d*[1-9])?$/;
 
@@ -205,6 +206,7 @@ export default function preprocessYAML(
 
 	const quoteNull = valuePattern?.test('null') ?? false;
 	let needsBoundary = false;
+	let yaml11 = false;
 
 	// Prettier trims front matter. Switching to block style can remove the
 	// closing delimiter that protects the last value’s trailing whitespace.
@@ -246,6 +248,24 @@ export default function preprocessYAML(
 			const emptyAliasValue =
 				aliasKey && getEmptyScalar(pair.value) !== undefined;
 			const omitted = pair.value === null;
+
+			// YAML 1.1 requires separation after a value indicator. In a flow
+			// collection the next comma would immediately follow the colon.
+			if (
+				yaml11 &&
+				typeof index === 'number' &&
+				isCollection(collection) &&
+				collection.flow &&
+				index < collection.items.length - 1 &&
+				isScalar(pair.value) &&
+				pair.value.value === null &&
+				pair.value.source === '' &&
+				!pair.value.anchor &&
+				!pair.value.tag &&
+				!isYAMLSet(collection)
+			) {
+				pair.value.source = 'null';
+			}
 
 			if ((!omitted && !emptyAliasValue) || isYAMLSet(collection)) {
 				return;
@@ -364,6 +384,12 @@ export default function preprocessYAML(
 				if ((isKey && yamlQuoteKeys) || pattern?.test(stringValue)) {
 					node.value = stringValue;
 					node.type = QUOTE_DOUBLE;
+				} else if (
+					value instanceof Date &&
+					stringValue.includes('\t')
+				) {
+					// The escaped spelling needs an explicit tag to remain a date.
+					node.tag = 'tag:yaml.org,2002:timestamp';
 				}
 
 				return;
@@ -407,6 +433,14 @@ export default function preprocessYAML(
 			}
 
 			const requiresQuotes = QUOTED_ONLY_CHARACTERS.test(value);
+
+			// Prettier can drop the explicit marker on bare block keys
+			// except in sets. Flow keys must also fit on one line.
+			const quoteKey =
+				yaml11 &&
+				isKey &&
+				((/[,[\]{}]/u.test(value) && !isYAMLSet(path.at(-2))) ||
+					(inFlow && multiline));
 
 			// Leading spaces require an explicit block indentation indicator.
 			// At the root, `yaml` can count a content space as indentation.
@@ -470,13 +504,26 @@ export default function preprocessYAML(
 					node.comment = node.comment.replaceAll('\n', ' ');
 				}
 
-				// Let the writer choose how to quote single-line strings so it
-				// makes the same choice on the next pass.
-				node.type = multiline || requiresQuotes ? QUOTE_DOUBLE : PLAIN;
+				node.type = quoteKey
+					? QUOTE_DOUBLE
+					: getInlineStyle(value, yaml11);
 				return;
 			}
 
 			const canUseBlock = !isKey && !inFlow;
+
+			if (
+				quoteKey ||
+				(yaml11 &&
+					value.includes('\t') &&
+					!(
+						canUseBlock &&
+						(isBlock || (yamlBlockStyle && multiline))
+					))
+			) {
+				node.type = QUOTE_DOUBLE;
+				return;
+			}
 
 			if (canUseBlock && isBlock) {
 				return;
@@ -510,6 +557,7 @@ export default function preprocessYAML(
 			setCollectionStyle(document, yamlCollectionStyle);
 		}
 
+		yaml11 = document.directives.yaml.version === '1.1';
 		needsBoundary = false;
 		visit(document, scalarVisitor);
 
@@ -564,8 +612,16 @@ export default function preprocessYAML(
 		output
 			.split(/(?<!\n)\n/)
 			.some((line) => line.length > MAX_IMPLICIT_KEY_LENGTH) &&
-		parseAllDocuments(output, { uniqueKeys: false }).some(({ errors }) =>
-			errors.some(({ code }) => code === 'KEY_OVER_1024_CHARS')
+		parseAllDocuments(output, {
+			keepSourceTokens: true,
+			uniqueKeys: false,
+		}).some(
+			(document) =>
+				document.errors.some(
+					({ code }) => code === 'KEY_OVER_1024_CHARS'
+				) ||
+				(document.directives.yaml.version === '1.1' &&
+					hasLongFlowKey(document, output))
 		)
 	) {
 		const location = options.filepath ? ` in \`${options.filepath}\`` : '';
@@ -584,6 +640,54 @@ export default function preprocessYAML(
 
 	// The parent printer supplies the line break after embedded YAML.
 	return embedded ? output.slice(0, -1) : output;
+}
+
+/**
+ * Checks braced mappings, where `yaml` doesn’t enforce the YAML 1.1
+ * limit. Source offsets count UTF-16 code units, so count code points
+ * only when a key could exceed the limit.
+ */
+function hasLongFlowKey(
+	document: ReturnType<typeof parseAllDocuments>[number],
+	text: string
+): boolean {
+	let tooLong = false;
+
+	visit(document, {
+		Map(_key, map) {
+			if (!map.flow) {
+				return;
+			}
+
+			for (const pair of map.items) {
+				const properties = pair.srcToken!.start;
+
+				if (
+					properties.some(({ type }) => type === 'explicit-key-ind')
+				) {
+					continue;
+				}
+
+				const [offset, end] = (pair.key as Node).range!;
+				const start =
+					properties.find(
+						({ type }) => type === 'anchor' || type === 'tag'
+					)?.offset ?? offset;
+
+				if (
+					end - start > MAX_IMPLICIT_KEY_LENGTH &&
+					/* oxlint-disable-next-line unicorn/prefer-spread */
+					Array.from(text.slice(start, end)).length >
+						MAX_IMPLICIT_KEY_LENGTH
+				) {
+					tooLong = true;
+					return;
+				}
+			}
+		},
+	});
+
+	return tooLong;
 }
 
 /**
@@ -708,14 +812,33 @@ function selectWriter(tag: string, stringify: TagStringifier): TagStringifier {
 	}
 
 	// Writing parsed values can round numbers and convert dates to UTC.
-	if (/^tag:yaml\.org,2002:(?:float|int|timestamp)$/.test(tag)) {
-		return (item, ...args) =>
-			typeof item.value === 'string'
-				? stringTag.stringify!(item, ...args)
-				: (item.source ?? stringify(item, ...args));
+	if (SOURCE_TAG.test(tag)) {
+		return (item, ...args) => {
+			if (typeof item.value === 'string') {
+				return stringTag.stringify!(item, ...args);
+			}
+
+			if (item.value instanceof Date && item.source?.includes('\t')) {
+				return JSON.stringify(item.source);
+			}
+
+			return item.source ?? stringify(item, ...args);
+		};
 	}
 
 	return stringify;
+}
+
+/**
+ * Lets the writer choose how to quote single-line strings so it makes the same
+ * choice on the next pass. YAML 1.1 needs escaped tabs.
+ */
+function getInlineStyle(value: string, yaml11: boolean) {
+	return value.includes('\n') ||
+		QUOTED_ONLY_CHARACTERS.test(value) ||
+		(yaml11 && value.includes('\t'))
+		? Scalar.QUOTE_DOUBLE
+		: Scalar.PLAIN;
 }
 
 /**
@@ -729,12 +852,16 @@ function writeScalar(
 	onComment?: () => void,
 	onChompKeep?: () => void
 ): string {
+	const { value } = item;
+
+	if (typeof value !== 'string') {
+		return write(item, ctx, onComment, onChompKeep);
+	}
+
+	const yaml11 = ctx.doc.directives!.yaml.version === '1.1';
+
 	// YAML 1.1 treats these characters as line breaks even inside quotes.
-	if (
-		ctx.doc.directives!.yaml.version === '1.1' &&
-		typeof item.value === 'string' &&
-		/[\u0085\u2028\u2029]/.test(item.value)
-	) {
+	if (yaml11 && /[\u0085\u2028\u2029]/.test(value)) {
 		item.type = Scalar.QUOTE_DOUBLE;
 
 		return write(item, ctx, onComment, onChompKeep)
@@ -745,7 +872,12 @@ function writeScalar(
 
 	const original = sourceTypes.get(item);
 
-	if (original !== item.type && sourceTypes.has(item)) {
+	// A substituted writer can change the indentation or folding even
+	// when the requested block style matches the source.
+	const substituted = item.tag !== undefined && SOURCE_TAG.test(item.tag);
+	const checkBlock = substituted && isBlockScalar(item);
+
+	if ((original !== item.type || checkBlock) && sourceTypes.has(item)) {
 		// Report comments and trailing line breaks only for the chosen style.
 		const pending: Array<() => void> = [];
 		const defer = (callback?: () => void) =>
@@ -761,11 +893,33 @@ function writeScalar(
 			for (const notify of pending) {
 				notify();
 			}
-
 			return candidate;
 		}
 
-		item.type = original;
+		// If folding changed the value, try the literal block that quote
+		// removal could otherwise introduce on the next pass.
+		if (!checkBlock) {
+			item.type = original;
+		} else if (
+			item.type === Scalar.BLOCK_FOLDED &&
+			ctx.options.blockQuote !== 'folded'
+		) {
+			item.type = Scalar.BLOCK_LITERAL;
+		} else {
+			item.type = getInlineStyle(value, yaml11);
+		}
+
+		// Check the fallback too, including a key restored to block style.
+		if (substituted && isBlockScalar(item)) {
+			return writeScalar(
+				write,
+				sourceTypes,
+				item,
+				ctx,
+				onComment,
+				onChompKeep
+			);
+		}
 	}
 
 	return write(item, ctx, onComment, onChompKeep);
