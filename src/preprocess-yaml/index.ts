@@ -1,5 +1,6 @@
 import type { ParserOptions, Printer } from 'prettier';
 import type {
+	Document,
 	Node,
 	ParseOptions,
 	ScalarTag,
@@ -14,6 +15,7 @@ import {
 	isAlias,
 	isCollection,
 	isMap,
+	isNode,
 	isPair,
 	isScalar,
 	isSeq,
@@ -26,6 +28,8 @@ import { stringTag } from 'yaml/util';
 import createYAMLKeyComparator from '../compare-yaml-keys/index.ts';
 
 const DOCUMENT_MARKER_PREFIX = /^(?:---|\.\.\.)/u;
+
+const FLOW_PUNCTUATION = /[,[\]{}]/u;
 
 // Prettier’s YAML printer tries to format these files as JSON.
 const JSON_CONFIG_PATH = /(?:[/\\]|^)\.(?:lintstaged|prettier|stylelint)rc$/;
@@ -53,6 +57,8 @@ const READ_BACK_OPTIONS = { schema: 'failsafe' } as const;
 const SOURCE_TAG = /^tag:yaml\.org,2002:(?:float|int|timestamp)$/;
 
 const STABLE_JSON_DECIMAL = /^-?(?:0|[1-9]\d*)(?:\.\d*[1-9])?$/;
+
+const TRAILING_WHITESPACE = /(?:^|\n)\n$|[\t ]\n?$/u;
 
 const YAML_PRAGMA_PREFIX = prettierPrinters.yaml.insertPragma!('');
 
@@ -118,6 +124,7 @@ export default function preprocessYAML(
 		options.embeddedLanguageFormatting === 'auto' &&
 		JSON_CONFIG_PATH.test(options.filepath);
 	let requiresYAML = false;
+	let checkPlainKeys = false;
 
 	const parseOptions: ParseOptions & SchemaOptions = {
 		customTags: (tags) =>
@@ -136,6 +143,15 @@ export default function preprocessYAML(
 						ctx,
 						...callbacks
 					);
+
+					// A long key can revert to plain style when its quoted form
+					// exceeds the limit. YAML 1.1 forbids flow punctuation there.
+					checkPlainKeys ||=
+						ctx.implicitKey === true &&
+						ctx.doc.directives!.yaml.version === '1.1' &&
+						item.type === Scalar.PLAIN &&
+						scalar === item.value &&
+						FLOW_PUNCTUATION.test(scalar);
 
 					// Prettier’s JSON parser reads unquoted `0X1F` as a number.
 					if (canEmbedJSON) {
@@ -204,19 +220,24 @@ export default function preprocessYAML(
 		}
 	}
 
+	// Quoting a timestamp key as a string avoids the explicit tag that
+	// would otherwise be needed to preserve a tab.
+	const hasKeyProperties = (key: Scalar) =>
+		key.anchor !== undefined ||
+		key.tag !== undefined ||
+		(key.value instanceof Date &&
+			key.source!.includes('\t') &&
+			!yamlQuoteKeys &&
+			!keyPattern?.test(key.source!));
+	const hasComments = text.includes('#');
 	const quoteNull = valuePattern?.test('null') ?? false;
-	let needsBoundary = false;
 	let yaml11 = false;
 
 	// Prettier trims front matter. Switching to block style can remove the
 	// closing delimiter that protects the last value’s trailing whitespace.
-	let lastValue: unknown = embedded ? documents.at(-1)?.contents : undefined;
-
-	while (isCollection(lastValue)) {
-		const item = lastValue.items.at(-1);
-
-		lastValue = isPair(item) ? item.value : item;
-	}
+	const lastValue = embedded
+		? getLastValue(documents.at(-1)?.contents)
+		: undefined;
 
 	const scalarVisitor: Parameters<typeof visit>[1] = {
 		Map(key, node) {
@@ -255,7 +276,9 @@ export default function preprocessYAML(
 				yaml11 &&
 				typeof index === 'number' &&
 				isCollection(collection) &&
-				collection.flow &&
+				path.some(
+					(ancestor) => isCollection(ancestor) && ancestor.flow
+				) &&
 				index < collection.items.length - 1 &&
 				isScalar(pair.value) &&
 				pair.value.value === null &&
@@ -271,11 +294,17 @@ export default function preprocessYAML(
 				return;
 			}
 
-			// An omitted value needs a node for quoting. When the key’s comment
-			// forces block style, writing the value also keeps Prettier from
-			// putting the colon inside a multi-line comment.
+			// In block style, Prettier can put the colon inside a comment
+			// that ends with a blank line or spans several lines.
 			const needsValue =
-				yamlCollectionStyle === 'flow' && key.comment?.includes('\n');
+				key.comment?.includes('\n') &&
+				(yamlCollectionStyle === 'flow' ||
+					(isScalar(key) &&
+						!/[\r\n]/u.test(key.source!) &&
+						!path.some(
+							(ancestor) =>
+								isCollection(ancestor) && ancestor.flow
+						)));
 
 			if (omitted && (quoteNull || needsValue)) {
 				const value = new Scalar(null);
@@ -283,7 +312,7 @@ export default function preprocessYAML(
 				// Keep a comment after the key on the value’s line, where
 				// `yaml` places it for a written empty value. Otherwise, the
 				// comment can move before the value on the next pass.
-				value.comment = key.comment;
+				value.comment = key.comment?.replace(/\n+$/u, '');
 				key.comment = undefined;
 				pair.value = value;
 				return;
@@ -322,17 +351,7 @@ export default function preprocessYAML(
 			const hasTrailingWhitespace =
 				(isBlock || multiline) &&
 				isString &&
-				/(?:^|\n)\n$|[\t ]\n?$/u.test(value);
-
-			// Root blocks can contain tagged data such as `!!binary`. Inside
-			// collections, Prettier can trim trailing whitespace or treat the
-			// document comment as part of the block’s last blank line.
-			needsBoundary =
-				key === null
-					? isBlock ||
-						multiline ||
-						(isString && DOCUMENT_MARKER_PREFIX.test(value))
-					: hasTrailingWhitespace;
+				TRAILING_WHITESPACE.test(value);
 
 			const isKey = key === 'key';
 			const pattern = isKey ? keyPattern : valuePattern;
@@ -439,7 +458,7 @@ export default function preprocessYAML(
 			const quoteKey =
 				yaml11 &&
 				isKey &&
-				((/[,[\]{}]/u.test(value) && !isYAMLSet(path.at(-2))) ||
+				((FLOW_PUNCTUATION.test(value) && !isYAMLSet(path.at(-2))) ||
 					(inFlow && multiline));
 
 			// Leading spaces require an explicit block indentation indicator.
@@ -529,6 +548,13 @@ export default function preprocessYAML(
 				return;
 			}
 
+			// A collection tag can bypass the string writer. In plain style
+			// an empty string key could then disappear.
+			if (value === '' && node.tag !== undefined) {
+				node.type = QUOTE_DOUBLE;
+				return;
+			}
+
 			// For values outside flow collections, `yamlBlockStyle` overrides
 			// the whitespace check. Required quotes take precedence over both.
 			if (canUseBlock && yamlBlockStyle && multiline && !requiresQuotes) {
@@ -549,16 +575,35 @@ export default function preprocessYAML(
 	};
 
 	for (const [index, document] of documents.entries()) {
-		const previousNeedsBoundary = needsBoundary;
-
-		if (yamlCollectionStyle) {
-			// Choose collection styles before scalar styles. Flow collections
-			// can’t contain block scalars.
-			setCollectionStyle(document, yamlCollectionStyle);
-		}
+		const next = documents[index + 1];
 
 		yaml11 = document.directives.yaml.version === '1.1';
-		needsBoundary = false;
+
+		if (yaml11 || yamlCollectionStyle !== undefined || hasComments) {
+			// Choose collection styles before scalar styles. Flow collections
+			// can’t contain block scalars.
+			setCollectionStyle(
+				document,
+				yamlCollectionStyle,
+				quoteNull,
+				hasKeyProperties
+			);
+		}
+
+		// If a nested comment that required block style now follows the
+		// document, apply the same style the next pass will choose.
+		const movedComment =
+			next && prepareDocumentEnd(document, next, documents[index + 2]);
+
+		if (movedComment && yamlCollectionStyle === 'flow') {
+			setCollectionStyle(
+				document,
+				yamlCollectionStyle,
+				quoteNull,
+				hasKeyProperties
+			);
+		}
+
 		visit(document, scalarVisitor);
 
 		const previous = documents[index - 1];
@@ -576,13 +621,8 @@ export default function preprocessYAML(
 			document.directives.yaml.explicit = true;
 		}
 
-		// Directives require the preceding document to end with `...`. This
-		// also keeps later comments out of its final block scalar.
-		if (
-			document.directives.toString(document) ||
-			(previousNeedsBoundary &&
-				(previous.comment ?? document.commentBefore))
-		) {
+		// Directives require the preceding document to end with `...`.
+		if (document.directives.toString(document)) {
 			previous.directives.docEnd = true;
 		}
 	}
@@ -608,10 +648,11 @@ export default function preprocessYAML(
 	// the next key’s length. This check counts the colon in place of the first
 	// line break in each run.
 	if (
-		output.length > MAX_IMPLICIT_KEY_LENGTH &&
-		output
-			.split(/(?<!\n)\n/)
-			.some((line) => line.length > MAX_IMPLICIT_KEY_LENGTH) &&
+		(checkPlainKeys ||
+			(output.length > MAX_IMPLICIT_KEY_LENGTH &&
+				output
+					.split(/(?<!\n)\n/)
+					.some((line) => line.length > MAX_IMPLICIT_KEY_LENGTH))) &&
 		parseAllDocuments(output, {
 			keepSourceTokens: true,
 			uniqueKeys: false,
@@ -621,7 +662,7 @@ export default function preprocessYAML(
 					({ code }) => code === 'KEY_OVER_1024_CHARS'
 				) ||
 				(document.directives.yaml.version === '1.1' &&
-					hasLongFlowKey(document, output))
+					hasUnsafeKey(document, output))
 		)
 	) {
 		const location = options.filepath ? ` in \`${options.filepath}\`` : '';
@@ -643,61 +684,159 @@ export default function preprocessYAML(
 }
 
 /**
- * Checks braced mappings, where `yaml` doesn’t enforce the YAML 1.1
- * limit. Source offsets count UTF-16 code units, so count code points
- * only when a key could exceed the limit.
+ * Checks the final YAML 1.1 key spelling. The writer can add `?` after
+ * the tag writer returns, making a long key explicit. In braced mappings,
+ * `yaml` doesn’t enforce the length limit. Count code points only if
+ * the UTF-16 offsets suggest that a key could exceed it.
  */
-function hasLongFlowKey(
+function hasUnsafeKey(
 	document: ReturnType<typeof parseAllDocuments>[number],
 	text: string
 ): boolean {
-	let tooLong = false;
+	let unsafe = false;
 
 	visit(document, {
-		Map(_key, map) {
-			if (!map.flow) {
+		Pair(_key, pair, path) {
+			const properties = pair.srcToken?.start;
+
+			if (
+				!properties ||
+				properties.some(({ type }) => type === 'explicit-key-ind')
+			) {
 				return;
 			}
 
-			for (const pair of map.items) {
-				const properties = pair.srcToken!.start;
+			const parent = path.at(-1);
 
+			if (!isMap(parent) || !parent.flow) {
+				// Tagged sequences also contain pairs directly.
 				if (
-					properties.some(({ type }) => type === 'explicit-key-ind')
+					isScalar(pair.key) &&
+					pair.key.type === Scalar.PLAIN &&
+					FLOW_PUNCTUATION.test(pair.key.source!)
 				) {
-					continue;
+					unsafe = true;
 				}
+				return;
+			}
 
-				const [offset, end] = (pair.key as Node).range!;
-				const start =
-					properties.find(
-						({ type }) => type === 'anchor' || type === 'tag'
-					)?.offset ?? offset;
+			const [offset, end] = (pair.key as Node).range!;
+			const start =
+				properties.find(
+					({ type }) => type === 'anchor' || type === 'tag'
+				)?.offset ?? offset;
 
-				if (
-					end - start > MAX_IMPLICIT_KEY_LENGTH &&
-					/* oxlint-disable-next-line unicorn/prefer-spread */
-					Array.from(text.slice(start, end)).length >
-						MAX_IMPLICIT_KEY_LENGTH
-				) {
-					tooLong = true;
-					return;
-				}
+			if (
+				end - start > MAX_IMPLICIT_KEY_LENGTH &&
+				/* oxlint-disable-next-line unicorn/prefer-spread */
+				Array.from(text.slice(start, end)).length >
+					MAX_IMPLICIT_KEY_LENGTH
+			) {
+				unsafe = true;
 			}
 		},
 	});
 
-	return tooLong;
+	return unsafe;
 }
 
 /**
- * Applies the requested style, falling back to block style for trailing
- * comments below the root.
+ * Keeps trailing comments out of the last block scalar. Returns whether
+ * a comment moved from a nested collection.
+ */
+function prepareDocumentEnd(
+	document: Document,
+	next: Document,
+	following?: Document
+): boolean {
+	const root = document.contents;
+	let last: unknown = root;
+	const collections = [];
+
+	while (isCollection(last)) {
+		collections.push(last);
+		last = getLastItem(last, false);
+	}
+
+	if (!isScalar(last)) {
+		return false;
+	}
+
+	// A comment around an empty root can move to the scalar or the
+	// following document on the next pass.
+	const empty = getEmptyScalar(next.contents);
+	const followedByComment = Boolean(
+		empty &&
+		(empty.comment ??
+			empty.commentBefore ??
+			next.comment ??
+			following?.commentBefore)
+	);
+	const { value } = last;
+	const block =
+		isBlockScalar(last) ||
+		(typeof value === 'string' && value.includes('\n'));
+
+	// Root blocks can contain tagged data such as `!!binary`. Inside
+	// collections, protect the last line’s whitespace before a comment.
+	const needsBoundary =
+		last === root
+			? block ||
+				(typeof value === 'string' &&
+					DOCUMENT_MARKER_PREFIX.test(value))
+			: block &&
+				(followedByComment ||
+					(typeof value === 'string' &&
+						TRAILING_WHITESPACE.test(value)));
+
+	if (!needsBoundary) {
+		return false;
+	}
+
+	// A closing bracket or brace already separates the value from
+	// any trailing collection comment.
+	let moved = false;
+
+	if (!collections.some((node) => node.flow)) {
+		for (const node of collections) {
+			if (node.comment) {
+				document.comment = document.comment
+					? `${node.comment}\n${document.comment}`
+					: node.comment;
+				node.comment = undefined;
+				moved ||= node !== root;
+			}
+		}
+	}
+
+	// A marker on its own line after the end marker can become a
+	// leading directive for the next document.
+	if (
+		document.comment?.includes('\n') &&
+		hasPrettierIgnoreComment({ commentBefore: document.comment })
+	) {
+		document.comment = document.comment.replaceAll(/\n+/gu, ' #');
+	}
+
+	if (document.comment ?? next.commentBefore ?? followedByComment) {
+		document.directives!.docEnd = true;
+	}
+
+	return moved;
+}
+
+/**
+ * Falls back to block style when flow syntax would misplace a comment
+ * or expose a pair that requires braces.
  */
 function setCollectionStyle(
 	document: ReturnType<typeof parseAllDocuments>[number],
-	style: NonNullable<PluginOptions['yamlCollectionStyle']>
+	style: PluginOptions['yamlCollectionStyle'],
+	quoteNull: boolean,
+	hasKeyProperties: (key: Scalar) => boolean
 ): void {
+	const yaml11 = document.directives!.yaml.version === '1.1';
+
 	visit(document, {
 		Node(key, node, path) {
 			// In flow style, Prettier can put a comma inside a trailing comment
@@ -705,20 +844,115 @@ function setCollectionStyle(
 			const hasTrailingComment =
 				key !== null && typeof node.comment === 'string';
 
-			if (isCollection(node)) {
-				node.flow = style === 'flow' && !hasTrailingComment;
+			const parent = path.at(-1);
+
+			if (style && isCollection(node)) {
+				// Under an anchored or tagged key, moving an inline ignore
+				// marker below the value can make Prettier ignore the next key.
+				const keepInline =
+					node.flow &&
+					key === 'value' &&
+					node.comment?.trim() === 'prettier-ignore' &&
+					isPair(parent) &&
+					isScalar(parent.key) &&
+					(parent.key.anchor ?? parent.key.tag);
+
+				node.flow =
+					Boolean(keepInline) ||
+					(style === 'flow' && !hasTrailingComment);
 			}
 
-			// A flow collection can’t contain a block collection.
-			if (style === 'flow' && hasTrailingComment) {
+			// In !!omap and !!pairs, the writer omits the braces around
+			// each pair. YAML 1.1 requires them for keys with properties.
+			// With a quoted null, Prettier can also put the closing bracket
+			// inside a multi-line key comment.
+			const blockPair =
+				key === 'key' &&
+				isPair(parent) &&
+				isSeq(path.at(-2)) &&
+				((yaml11 &&
+					isScalar(node) &&
+					hasKeyProperties(node) &&
+					(parent.value !== null || quoteNull)) ||
+					(quoteNull &&
+						parent.value === null &&
+						node.comment?.includes('\n') === true));
+
+			const emptyValue =
+				key === 'value' &&
+				isScalar(node) &&
+				node.value === null &&
+				node.source === '' &&
+				!node.anchor &&
+				!node.tag;
+
+			if (
+				blockPair ||
+				(hasTrailingComment && (style !== undefined || emptyValue))
+			) {
 				for (const ancestor of path) {
-					if (isCollection(ancestor)) {
-						ancestor.flow = false;
+					if (!isCollection(ancestor)) {
+						continue;
 					}
+
+					// Keep an inline ignore marker off the next entry when
+					// a pair forces its sequence into block style.
+					if (
+						blockPair &&
+						ancestor !== document.contents &&
+						ancestor.flow &&
+						ancestor.comment?.trim() === 'prettier-ignore'
+					) {
+						// With no style request a nested collection stays in
+						// flow style. Keep the marker outside its delimiters.
+						const last = style
+							? getLastValue(ancestor, true)
+							: getLastItem(ancestor, true);
+
+						if (isNode(last) && !last.comment) {
+							last.comment = ancestor.comment;
+							ancestor.comment = undefined;
+						}
+					}
+
+					ancestor.flow = false;
 				}
 			}
 		},
 	});
+}
+
+/**
+ * Follows the last entry of each collection. A bare key can carry a
+ * trailing comment even though it has no value.
+ */
+function getLastValue(contents: unknown, includeBareKey = false): unknown {
+	let node = contents;
+
+	while (isCollection(node) && node.items.length > 0) {
+		node = getLastItem(node, includeBareKey);
+	}
+	return node;
+}
+
+/**
+ * Returns the last direct item or mapping value in a collection.
+ */
+function getLastItem(
+	collection: { items: unknown[] },
+	includeBareKey: boolean
+): unknown {
+	const item = collection.items.at(-1);
+
+	if (!isPair(item)) {
+		return item;
+	}
+
+	// A set prints only the key. A comment on its null value makes
+	// the writer reject the entire set.
+	return includeBareKey && (item.value === null || isYAMLSet(collection))
+		? item.key
+		: item.value;
 }
 
 /**

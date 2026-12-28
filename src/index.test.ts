@@ -744,6 +744,42 @@ test.each([
 		style: 'block',
 	},
 	{
+		context: 'a YAML 1.1 anchored pair key and its alias',
+		input: '%YAML 1.1\n---\n!!pairs\n- &key foo: *key\n',
+		style: 'flow',
+		output: '%YAML 1.1\n---\n!!pairs\n- &key foo: *key\n',
+	},
+	{
+		context: 'a YAML 1.1 tagged key in an ordered map',
+		input: '%YAML 1.1\n---\n!!omap\n- !!str foo: bar\n',
+		style: 'flow',
+		output: '%YAML 1.1\n---\n!!omap\n- !!str foo: bar\n',
+	},
+	{
+		context: 'a YAML 1.1 timestamp key with a tab',
+		input: '%YAML 1.1\n---\n!!omap [ 2001-12-14\t21:59:43: foo ]\n',
+		style: 'flow',
+		output: '%YAML 1.1\n---\n!!omap\n- !!timestamp "2001-12-14\\t21:59:43": foo\n',
+	},
+	{
+		context: 'flow style in a pair value before a root ignore marker',
+		input: '%YAML 1.1\n---\n!!pairs [{ &key foo: bar }, { baz: { qux: quux } }] # prettier-ignore\n',
+		style: 'flow',
+		output: '%YAML 1.1\n---\n!!pairs\n- &key foo: bar\n- baz: { qux: quux }\n# prettier-ignore\n',
+	},
+	{
+		context: 'flow style with an anchored YAML 1.1 pair value',
+		input: '%YAML 1.1\n---\n!!pairs\n- foo: &value bar\n',
+		style: 'flow',
+		output: '%YAML 1.1\n---\n!!pairs [foo: &value bar]\n',
+	},
+	{
+		context: 'flow style with an anchored YAML 1.2 pair key',
+		input: '!!pairs\n- &key foo: *key\n',
+		style: 'flow',
+		output: '!!pairs [&key foo: *key]\n',
+	},
+	{
 		context: 'an empty key in `!!pairs`',
 		input: '!!pairs [ &foo : bar ]\n',
 		output: '!!pairs\n- &foo : bar\n',
@@ -1255,6 +1291,70 @@ test.each([
 	}
 );
 
+test.each([
+	{ kind: 'quotes', prefix: 'a'.repeat(1022) },
+	{ kind: 'escapes', prefix: '\\'.repeat(512) },
+])(
+	'warns when required $kind would exceed the YAML 1.1 key limit',
+	async ({ prefix }) => {
+		const warn = spyOnWarnings();
+		const input = `%YAML 1.1\n---\n? ${prefix}, # Comment\n`;
+		const options = {
+			parser: 'yaml',
+			plugins: [pluginYAML],
+			yamlQuoteValuesMatching: '^null$',
+		};
+
+		await expect(format(input, options)).resolves.toBe(input);
+		expect(warn).toHaveBeenCalledExactlyOnceWith(
+			'[prettier-plugin-yaml] Skipped YAML formatting options because an implicit key would exceed the 1024-character limit'
+		);
+	}
+);
+
+test('formats YAML 1.1 without warning when the writer makes a long key explicit', async () => {
+	const warn = spyOnWarnings();
+	const input = `%YAML 1.1\n---\nz: "q"\n? ${'a '.repeat(515)},a\n: b\npairs: !!pairs [x, y]\n`;
+	const options = {
+		parser: 'yaml',
+		plugins: [pluginYAML],
+		proseWrap: 'always' as const,
+	};
+	const output = await format(input, options);
+
+	expect(output).toContain('\nz: q\n? ');
+	expect(parseYAML(output)).toStrictEqual(parseYAML(input));
+	await expect(format(output, options)).resolves.toBe(output);
+	expect(warn).not.toHaveBeenCalled();
+});
+
+test('warns and keeps the input for an overlong YAML 1.1 key in a tagged sequence', async () => {
+	const warn = spyOnWarnings();
+	const input = `%YAML 1.1\n---\n!!pairs\n- ? ${'a'.repeat(1022)}, # Comment\n`;
+	const options = {
+		parser: 'yaml',
+		plugins: [pluginYAML],
+		yamlQuoteValuesMatching: '^null$',
+	};
+
+	await expect(format(input, options)).resolves.toBe(input);
+	expect(warn).toHaveBeenCalledTimes(1);
+});
+
+test('quotes a YAML 1.1 key that fits when supplying an omitted value', async () => {
+	const key = `${'a'.repeat(1021)},`;
+	const input = `%YAML 1.1\n---\n? ${key} # Comment\n`;
+	const options = {
+		parser: 'yaml',
+		plugins: [pluginYAML],
+		yamlQuoteValuesMatching: '^null$',
+	};
+	const output = await format(input, options);
+
+	expect(output).toBe(`%YAML 1.1\n---\n"${key}": "null" # Comment\n`);
+	await expect(format(output, options)).resolves.toBe(output);
+});
+
 test('escapes a YAML 1.1 separator at the implicit key length limit', async () => {
 	const warn = spyOnWarnings();
 	const key = 'a'.repeat(1020);
@@ -1462,6 +1562,24 @@ test.each(['always', 'never'] as const)(
 	}
 );
 
+test.each(['!!omap', '!!pairs'])(
+	'keeps comments outside the quoted value of a bare key in `%s`',
+	async (tag) => {
+		const input = `{ foo: ${tag} [ bar # First\n  # Second\n ] }\n`;
+		const options = {
+			parser: 'yaml',
+			plugins: [pluginYAML],
+			yamlQuoteValuesMatching: '^null$',
+		};
+		const output = await format(input, options);
+
+		expect(output).toBe(
+			`foo: ${tag}\n  - bar:\n      "null"\n      # First\n      # Second\n`
+		);
+		await expect(format(output, options)).resolves.toBe(output);
+	}
+);
+
 test('fills in omitted values with `"null"` after unquoting a long key', async () => {
 	const key = 'a'.repeat(1023);
 	const input = `!!pairs ["${key}", bar]\n`;
@@ -1521,6 +1639,28 @@ test('quotes long bare keys when the pair needs no colon', async () => {
 	await expect(format(output, options)).resolves.toBe(output);
 });
 
+test.each([
+	{ variant: 'all keys', options: { yamlQuoteKeys: true } },
+	{ variant: 'matching keys', options: { yamlQuoteKeysMatching: '2001' } },
+])(
+	'keeps a timestamp in flow style when quoting $variant',
+	async ({ options: settings }) => {
+		const input = '%YAML 1.1\n---\n!!omap [ 2001-12-14\t21:59:43: foo ]\n';
+		const options = {
+			parser: 'yaml',
+			plugins: [pluginYAML],
+			yamlCollectionStyle: 'flow' as const,
+			...settings,
+		};
+		const output = await format(input, options);
+
+		expect(output).toBe(
+			'%YAML 1.1\n---\n!!omap ["2001-12-14\\t21:59:43": foo]\n'
+		);
+		await expect(format(output, options)).resolves.toBe(output);
+	}
+);
+
 test('preserves a YAML 1.1 timestamp key when quoting its omitted value', async () => {
 	const input = '%YAML 1.1\n---\n!!pairs [ !!timestamp 2000-01-01 ]\n';
 	const options = {
@@ -1532,7 +1672,41 @@ test('preserves a YAML 1.1 timestamp key when quoting its omitted value', async 
 	const output = await format(input, options);
 
 	expect(output).toBe(
-		'%YAML 1.1\n---\n!!pairs [!!timestamp 2000-01-01: "null"]\n'
+		'%YAML 1.1\n---\n!!pairs\n- !!timestamp 2000-01-01: "null"\n'
+	);
+	await expect(format(output, options)).resolves.toBe(output);
+});
+
+test('keeps an ignore marker inline when quoting a bare pair’s value', async () => {
+	const input =
+		'%YAML 1.1\n---\n&root foo: !!pairs [ &key bar ] # prettier-ignore\nbaz: *key\n';
+	const options = {
+		parser: 'yaml',
+		plugins: [pluginYAML],
+		yamlCollectionStyle: 'block' as const,
+		yamlQuoteValuesMatching: '^null$',
+	};
+	const output = await format(input, options);
+
+	expect(output).toBe(
+		'%YAML 1.1\n---\n&root foo: !!pairs\n  - &key bar: "null" # prettier-ignore\nbaz: *key\n'
+	);
+	await expect(format(output, options)).resolves.toBe(output);
+});
+
+test('keeps an existing pair comment before a trailing ignore marker', async () => {
+	const input =
+		'%YAML 1.1\n---\n&root foo: !!pairs [ &key bar, baz: qux # Comment\n  ] # prettier-ignore\nquux: *key\n';
+	const options = {
+		parser: 'yaml',
+		plugins: [pluginYAML],
+		yamlCollectionStyle: 'block' as const,
+		yamlQuoteValuesMatching: '^null$',
+	};
+	const output = await format(input, options);
+
+	expect(output).toBe(
+		'%YAML 1.1\n---\n&root foo: !!pairs\n  - &key bar: "null"\n  - baz: qux # Comment\n# prettier-ignore\nquux: *key\n'
 	);
 	await expect(format(output, options)).resolves.toBe(output);
 });
@@ -2984,6 +3158,24 @@ test.each([
 		output: '"foo": "" # prettier-ignore\n"bar": 1\n',
 	},
 	{
+		context: 'an inline ignore marker on a nested YAML 1.1 flow collection',
+		input: '%YAML 1.1\n---\np:\n  &k a: [{b: , c: d}] # prettier-ignore\n',
+		options: { yamlCollectionStyle: 'block' },
+		output: '%YAML 1.1\n---\np:\n  &k a: [{ b: null, c: d }] # prettier-ignore\n',
+	},
+	{
+		context: 'an inline ignore marker after an anchored key’s sequence',
+		input: 'p:\n  &k a: [x] # prettier-ignore\n  b:\n    c: 1\n',
+		options: { yamlCollectionStyle: 'block', tabWidth: 4 },
+		output: 'p:\n    &k a: [x] # prettier-ignore\n    b:\n        c: 1\n',
+	},
+	{
+		context: 'an inline ignore marker after a tagged key’s empty map',
+		input: 'p:\n  !!str a: {} # prettier-ignore\n  b:\n    c: 1\n',
+		options: { yamlCollectionStyle: 'flow', tabWidth: 4 },
+		output: 'p:\n    !!str a: {} # prettier-ignore\n    b: { c: 1 }\n',
+	},
+	{
 		context: 'an inline ignore comment when the value has its own comment',
 		input: '? |- # prettier-ignore\n  foo\n: bar # Comment\nbaz: "qux"\n',
 		options: {},
@@ -3127,6 +3319,159 @@ test.each([
 		output: 'foo: |\n  bar\n\n\n# Comment\n---\nbaz: 1\n',
 	},
 	{
+		context: 'YAML 1.1 pair properties without a style request',
+		input: '%YAML 1.1\n---\n!!pairs [ { &key foo: bar } ]\n',
+		options: {},
+		output: '%YAML 1.1\n---\n!!pairs\n- &key foo: bar\n',
+	},
+	{
+		context: 'flow style with a comment on a written null',
+		input: '{ foo: null # Comment\n, bar: 1 }\n',
+		options: {},
+		output: '{\n  foo: null, # Comment\n  bar: 1,\n}\n',
+	},
+	{
+		context: 'flow style with a comment on an anchored empty value',
+		input: '{ foo: &value # Comment\n, bar: 1 }\n',
+		options: {},
+		output: '{\n  foo: &value , # Comment\n  bar: 1,\n}\n',
+	},
+	{
+		context: 'flow style with a comment on a tagged empty value',
+		input: '{ foo: !!null # Comment\n, bar: 1 }\n',
+		options: {},
+		output: '{\n  foo: !!null , # Comment\n  bar: 1,\n}\n',
+	},
+	{
+		context: 'a YAML 1.1 pair with no value or colon',
+		input: '%YAML 1.1\n---\n!!pairs [ &key foo ]\n',
+		options: {},
+		output: '%YAML 1.1\n---\n!!pairs [? &key foo]\n',
+	},
+	{
+		context: 'a bare flow key with two comment lines',
+		input: '{ foo # Comment 1\n # Comment 2\n, bar: 1 }\n',
+		options: {},
+		output: '{\n  foo,\n  # Comment 1\n  # Comment 2\n  bar: 1,\n}\n',
+	},
+	{
+		context:
+			'an ignore marker after a mapping with a commented empty value',
+		input: '&key foo: { bar: # Comment\n  , baz: 1 } # prettier-ignore\nqux: 1\n',
+		options: {},
+		output: '&key foo:\n  bar: # Comment\n  baz: 1\n# prettier-ignore\nqux: 1\n',
+	},
+	{
+		context: 'a standalone ignore marker after a pair in block style',
+		input: '%YAML 1.1\n---\nfoo: !!pairs\n  - &key bar: 1\n  # prettier-ignore\nbaz: 1\n',
+		options: {},
+		output: '%YAML 1.1\n---\nfoo: !!pairs\n  - &key bar: 1\n  # prettier-ignore\nbaz: 1\n',
+	},
+	{
+		context: 'an inline ignore marker on a nested sequence item',
+		input: '%YAML 1.1\n---\n&root foo: !!pairs [ { &key bar: [baz] } ] # prettier-ignore\nqux: 1\n',
+		options: { yamlCollectionStyle: 'block' },
+		output: '%YAML 1.1\n---\n&root foo: !!pairs\n  - &key bar:\n      - baz # prettier-ignore\nqux: 1\n',
+	},
+	{
+		context: 'an inline ignore marker on the last set member',
+		input: '%YAML 1.1\n---\n&root foo: !!pairs [ { &key bar: !!set {baz: null} } ] # prettier-ignore\nqux:\n  quux: 1\n',
+		options: { yamlCollectionStyle: 'flow' },
+		output: '%YAML 1.1\n---\n&root foo: !!pairs\n  - &key bar: !!set\n      ? baz # prettier-ignore\nqux: { quux: 1 }\n',
+	},
+	{
+		context: 'empty tagged strings in block, plain and quoted styles',
+		input: '- !!str |\n- !!str >\n- !!seq\n- !!seq ""\n',
+		options: {},
+		output: '- !!str |\n\n- !!str >\n\n- !!seq ""\n- !!seq ""\n',
+	},
+	{
+		context: 'an omitted string key with a sequence tag in block output',
+		input: 'foo: { !!seq : 1 }\n',
+		options: { yamlCollectionStyle: 'block' },
+		output: 'foo:\n  !!seq "": 1\n',
+	},
+	{
+		context: 'an empty string key with a sequence tag',
+		input: 'foo:\n  !!seq "" : 1\n',
+		options: {},
+		output: 'foo:\n  !!seq "": 1\n',
+	},
+	{
+		context: 'a comment on an empty flow value',
+		input: '{ foo: 1, bar:\n  # Comment\n}\n',
+		options: {},
+		output: 'foo: 1\nbar: # Comment\n',
+	},
+	{
+		context: 'comments on the last empty value in a flow pair',
+		input: '!!pairs [ foo: 1, bar:\n  # Comment 1\n  # Comment 2\n]\n',
+		options: {},
+		output: '!!pairs\n- foo: 1\n- bar:\n    # Comment 1\n    # Comment 2\n',
+	},
+	{
+		context: 'a bare key with a comment before a blank line',
+		input: 'foo:\n  ? bar # Comment\n\nbaz: 1\n',
+		options: {},
+		output: 'foo:\n  bar: null # Comment\nbaz: 1\n',
+	},
+	{
+		context: 'an ignore marker after a pair with a nested flow sequence',
+		input: '%YAML 1.1\n---\n&root foo: !!pairs [ { &key bar: 1 }, baz: [1, !!null ""] ] # prettier-ignore\nqux: 1\n',
+		options: {},
+		output: '%YAML 1.1\n---\n&root foo: !!pairs\n  - &key bar: 1\n  - baz: [1, !!null ] # prettier-ignore\nqux: 1\n',
+	},
+	{
+		context: 'a comment on a sequence of pairs after a final block scalar',
+		input: '%YAML 1.1\n---\n!!str foo: !!pairs [ { &key bar: "baz\\n\\n" } ] # Comment\n---\nqux\n',
+		options: {},
+		output: '%YAML 1.1\n---\n!!str foo: !!pairs\n  - &key bar: |+\n      baz\n\n... # Comment\n%YAML 1.1\n---\nqux\n',
+	},
+	{
+		context:
+			'flow style after moving a comment past the document end marker',
+		input: 'foo: [ "bar\\n\\n" ] # Comment\n---\nbaz\n',
+		options: { yamlCollectionStyle: 'flow' },
+		output: '{ foo: ["bar\\n\\n"] }\n... # Comment\n---\nbaz\n',
+	},
+	{
+		context: 'an inline ignore marker after nested collection comments',
+		input: 'foo: [[ "bar\\n\\n" ] # Comment\n] # prettier-ignore\n---\nbaz:\n  qux: quux\n',
+		options: { tabWidth: 4, yamlCollectionStyle: 'block' },
+		output: 'foo:\n    - - |+\n          bar\n\n... # Comment # prettier-ignore\n---\nbaz:\n    qux: quux\n',
+	},
+	{
+		context: 'the order of nested comments before a document boundary',
+		input: 'foo: [ [ "bar\\n\\n" ] # Comment 1\n ] # Comment 2\n# Comment 3\n---\nbaz\n',
+		options: { yamlCollectionStyle: 'block' },
+		output: 'foo:\n  - - |+\n      bar\n\n...\n# Comment 1\n# Comment 2\n# Comment 3\n---\nbaz\n',
+	},
+	{
+		context:
+			'a comment protected by a closing brace before an empty document',
+		input: '{ foo: "bar\\nbaz" # Comment 1\n}\n---\n# Comment 2\n',
+		options: {},
+		output: '{ foo: bar\n\n    baz } # Comment 1\n...\n---\n# Comment 2\n',
+	},
+	{
+		context: 'a comment protected by a nested flow sequence',
+		input: 'foo: [ [ "bar\\n\\n" ] ] # Comment\n---\nbaz\n',
+		options: { yamlCollectionStyle: 'flow' },
+		output: 'foo:\n  - ["bar\\n\\n"]\n  # Comment\n---\nbaz\n',
+	},
+	{
+		context: 'a trailing collection comment before a document boundary',
+		input: '[ "foo\\n\\n" ] # Comment\n---\nbar\n',
+		options: { yamlCollectionStyle: 'block' },
+		output: '- |+\n  foo\n\n... # Comment\n---\nbar\n',
+	},
+	{
+		context: 'both collection and document comments after a block scalar',
+		input: '[ "foo\\n\\n" ] # Comment 1\n# Comment 2\n---\nbar\n',
+		options: { yamlCollectionStyle: 'block' },
+		output: '- |+\n  foo\n\n...\n# Comment 1\n# Comment 2\n---\nbar\n',
+	},
+	{
 		context: 'two final line breaks in a map before a document comment',
 		input: 'foo: "bar\\n\\n"\n# Comment\n---\nbaz: 1\n',
 		options: {},
@@ -3156,6 +3501,57 @@ test.each([
 		input: '!!binary |\n  Zm9v\n\n# Comment\n\n---\nbar: 1\n',
 		options: {},
 		output: '!!binary |-\n  Zm9v\n...\n# Comment\n---\nbar: 1\n',
+	},
+	{
+		context:
+			'a quoted value converted to a block before a comment-only document',
+		input: '- "a\\nb"\n---\n# Comment\n',
+		options: { yamlBlockStyle: 'literal' },
+		output: '- |-\n  a\n  b\n...\n---\n# Comment\n',
+	},
+	{
+		context:
+			'a root string starting with a document marker before a comment-only document',
+		input: '"---a"\n---\n# Comment\n',
+		options: {},
+		output: '|-\n  ---a\n...\n---\n# Comment\n',
+	},
+	{
+		context:
+			'an empty collection after a block with a trailing blank line before a comment-only document',
+		input: '- |+\n  a\n\n- []\n---\n# Comment\n',
+		options: {},
+		output: '- |+\n  a\n\n- []\n---\n# Comment\n',
+	},
+	{
+		context: 'a sequence’s final block before a comment-only document',
+		input: '- |-\n  a\n  b\n---\n# Comment\n',
+		options: {},
+		output: '- |-\n  a\n  b\n...\n---\n# Comment\n',
+	},
+	{
+		context: 'a block before a tagged empty document with a comment',
+		input: '- |-\n  a\n  b\n---\n!!null "" # Comment\n',
+		options: {},
+		output: '- |-\n  a\n  b\n...\n---\n!!null\n# Comment\n',
+	},
+	{
+		context: 'a comment above a quoted empty root in the next document',
+		input: '- |-\n  a\n---\n# Comment\n!!null ""\n',
+		options: {},
+		output: '- |-\n  a\n...\n---\n!!null\n# Comment\n',
+	},
+	{
+		context: 'a comment below a quoted empty root in the next document',
+		input: '|\n  a\n---\n!!null ""\n# Comment\n',
+		options: {},
+		output: '|\n  a\n...\n---\n!!null\n# Comment\n',
+	},
+	{
+		context: 'a comment between a quoted empty root and a third document',
+		input: '|\n  a\n---\n!!null ""\n\n# Comment\n---\nb: 1\n',
+		options: {},
+		output: '|\n  a\n...\n---\n!!null\n# Comment\n---\nb: 1\n',
 	},
 	{
 		context: 'a single-line block before a document comment',
