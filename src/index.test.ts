@@ -315,7 +315,7 @@ test.each([
 ])(
 	'respects a partial range after an existing `$pragma` pragma',
 	async ({ insertPragma, pragma }) => {
-		const input = `# ${pragma}\n\nfoo: [a,b]\nbar: ["c"]\n`;
+		const input = `# ${pragma}\n\nfoo: [bar,baz]\nqux: ["quux"]\n`;
 		const options = {
 			insertPragma,
 			parser: 'yaml' as const,
@@ -756,7 +756,21 @@ test.each([
 		output: '%YAML 1.1\n---\n!!omap\n- !!str foo: bar\n',
 	},
 	{
-		context: 'a YAML 1.1 timestamp key with a tab',
+		context: 'flow style for YAML 1.1 `!!pairs` with a tab in a string key',
+		input: '%YAML 1.1\n---\n!!pairs [ "foo\tbar": baz ]\n',
+		style: 'flow',
+		output: '%YAML 1.1\n---\n!!pairs ["foo\\tbar": baz]\n',
+	},
+	{
+		context:
+			'flow style for YAML 1.1 `!!omap` with a tab-free timestamp key',
+		input: '%YAML 1.1\n---\n!!omap [ 2001-12-14: foo ]\n',
+		style: 'flow',
+		output: '%YAML 1.1\n---\n!!omap [2001-12-14: foo]\n',
+	},
+	{
+		context:
+			'a tab in a YAML 1.1 timestamp key when `!!omap` switches to block style',
 		input: '%YAML 1.1\n---\n!!omap [ 2001-12-14\t21:59:43: foo ]\n',
 		style: 'flow',
 		output: '%YAML 1.1\n---\n!!omap\n- !!timestamp "2001-12-14\\t21:59:43": foo\n',
@@ -778,6 +792,12 @@ test.each([
 		input: '!!pairs\n- &key foo: *key\n',
 		style: 'flow',
 		output: '!!pairs [&key foo: *key]\n',
+	},
+	{
+		context: 'an anchored key when converting its sequence to block style',
+		input: '&key foo: [1, 2]\n',
+		style: 'block',
+		output: '&key foo:\n  - 1\n  - 2\n',
 	},
 	{
 		context: 'an empty key in `!!pairs`',
@@ -1133,20 +1153,33 @@ test.each([
 	}
 );
 
-test('quotes empty sequence items matching `null` in flow style', async () => {
-	const input = '-\n- foo\n';
-	const options = {
-		parser: 'yaml',
-		plugins: [pluginYAML],
-		yamlCollectionStyle: 'flow' as const,
-		yamlQuoteValuesMatching: '^null$',
-	};
+test.each([
+	{
+		context: 'empty sequence items',
+		input: '-\n- foo\n',
+		output: '["null", foo]\n',
+	},
+	{
+		context: 'omitted values in `!!omap`',
+		input: '!!omap\n- foo\n- bar\n',
+		output: '!!omap [foo: "null", bar: "null"]\n',
+	},
+])(
+	'quotes `null` for $context in flow style',
+	async ({ input, output: expectedOutput }) => {
+		const options = {
+			parser: 'yaml',
+			plugins: [pluginYAML],
+			yamlCollectionStyle: 'flow' as const,
+			yamlQuoteValuesMatching: '^null$',
+		};
 
-	const output = await format(input, options);
+		const output = await format(input, options);
 
-	expect(output).toBe('["null", foo]\n');
-	await expect(format(output, options)).resolves.toBe(output);
-});
+		expect(output).toBe(expectedOutput);
+		await expect(format(output, options)).resolves.toBe(output);
+	}
+);
 
 test('leaves sequence items empty in block style', async () => {
 	const input = '- foo\n-\n';
@@ -1161,37 +1194,37 @@ test('leaves sequence items empty in block style', async () => {
 test.each([
 	{
 		context: 'an empty value before a key with a written value',
-		input: `x:\n${'a'.repeat(1022)}: 1\n`,
+		input: `foo:\n${'a'.repeat(1022)}: 1\n`,
 		options: { yamlQuoteKeys: true },
 	},
 	{
 		context: 'an empty value before a key with no value',
-		input: `x:\n${'a'.repeat(1022)}:\n`,
+		input: `foo:\n${'a'.repeat(1022)}:\n`,
 		options: { yamlQuoteKeys: true },
 	},
 	{
 		context: 'an empty value inside the previous mapping',
-		input: `r:\n  x:\n${'a'.repeat(1022)}: 1\n`,
+		input: `foo:\n  bar:\n${'a'.repeat(1022)}: 1\n`,
 		options: { yamlQuoteKeys: true },
 	},
 	{
 		context: 'a blank line after a nested empty value',
-		input: `r:\n  x:\n\n${'a'.repeat(1021)}:\n  b: 1\n`,
+		input: `foo:\n  bar:\n\n${'a'.repeat(1021)}:\n  baz: 1\n`,
 		options: { yamlQuoteKeys: true },
 	},
 	{
 		context: 'an empty item at the end of a sequence',
-		input: `%YAML 1.1\n---\nr:\n  - 1\n  -\n${'a'.repeat(1020)}\u2028: 1\n`,
+		input: `%YAML 1.1\n---\nfoo:\n  - 1\n  -\n${'a'.repeat(1020)}\u2028: 1\n`,
 		options: {},
 	},
 	{
 		context: 'a double quote in a single-quoted key',
-		input: `x:\n'"${'a'.repeat(1020)}': 1\n`,
+		input: `foo:\n'"${'a'.repeat(1020)}': 1\n`,
 		options: { singleQuote: true, yamlQuoteKeys: true },
 	},
 	{
 		context: 'a leading `U+FEFF` after an empty value',
-		input: `x:\n\uFEFF${'a'.repeat(1021)}: 1\n`,
+		input: `foo:\n\uFEFF${'a'.repeat(1021)}: 1\n`,
 		options: {},
 	},
 ])(
@@ -1209,13 +1242,13 @@ test.each([
 
 test.each([
 	{
-		input: `{ x: , ${'a'.repeat(1024)}: 1 }\n`,
-		output: `x: null\n${'a'.repeat(1024)}: 1\n`,
+		input: `{ foo: , ${'a'.repeat(1024)}: 1 }\n`,
+		output: `foo: null\n${'a'.repeat(1024)}: 1\n`,
 		removed: 'an empty value’s colon',
 	},
 	{
-		input: `{ r: { x:\n\n},\n\n${'a'.repeat(1022)}: { b: 1 } }\n`,
-		output: `r:\n  x:\n\n${'a'.repeat(1022)}:\n  b: 1\n`,
+		input: `{ foo: { bar:\n\n},\n\n${'a'.repeat(1022)}: { baz: 1 } }\n`,
+		output: `foo:\n  bar:\n\n${'a'.repeat(1022)}:\n  baz: 1\n`,
 		removed: 'a blank line after a nested empty value',
 	},
 ])(
@@ -1244,21 +1277,21 @@ test.each([
 test.each([
 	{
 		context: 'a blank line after a nested non-empty value',
-		input: `r:\n  x: 1\n\n${'a'.repeat(1021)}:\n  b: 1\n`,
+		input: `foo:\n  bar: 1\n\n${'a'.repeat(1021)}:\n  baz: 1\n`,
 		options: { yamlQuoteKeys: true },
-		output: `"r":\n  "x": 1\n\n"${'a'.repeat(1021)}":\n  "b": 1\n`,
+		output: `"foo":\n  "bar": 1\n\n"${'a'.repeat(1021)}":\n  "baz": 1\n`,
 	},
 	{
 		context: 'a key after a written null value',
-		input: `{ x, ${'a'.repeat(1022)}: 1 }\n`,
+		input: `{ foo, ${'a'.repeat(1022)}: 1 }\n`,
 		options: { yamlCollectionStyle: 'block', yamlQuoteKeys: true },
-		output: `"x": null\n"${'a'.repeat(1022)}": 1\n`,
+		output: `"foo": null\n"${'a'.repeat(1022)}": 1\n`,
 	},
 	{
 		context: 'an explicit key with a trailing comment and no value',
-		input: `? "${'a'.repeat(1100)}" # Comment\nz: "foo"\n`,
+		input: `? "${'a'.repeat(1100)}" # Comment\nfoo: "bar"\n`,
 		options: {},
-		output: `? ${'a'.repeat(1100)} # Comment\nz: foo\n`,
+		output: `? ${'a'.repeat(1100)} # Comment\nfoo: bar\n`,
 	},
 	{
 		context: 'a long explicit key wrapped across lines',
@@ -1272,9 +1305,9 @@ test.each([
 	},
 	{
 		context: 'a long explicit set member',
-		input: `%YAML 1.1\n---\n!!set\n? ${'a'.repeat(1021)}\u2028\n? "b"\n`,
+		input: `%YAML 1.1\n---\n!!set\n? ${'a'.repeat(1021)}\u2028\n? "foo"\n`,
 		options: {},
-		output: `%YAML 1.1\n---\n!!set\n? "${'a'.repeat(1021)}\\L"\n? b\n`,
+		output: `%YAML 1.1\n---\n!!set\n? "${'a'.repeat(1021)}\\L"\n? foo\n`,
 	},
 ] as const)(
 	'respects the implicit key limit for $context',
@@ -1314,7 +1347,7 @@ test.each([
 
 test('formats YAML 1.1 without warning when the writer makes a long key explicit', async () => {
 	const warn = spyOnWarnings();
-	const input = `%YAML 1.1\n---\nz: "q"\n? ${'a '.repeat(515)},a\n: b\npairs: !!pairs [x, y]\n`;
+	const input = `%YAML 1.1\n---\nfoo: "bar"\n? ${'a '.repeat(515)},a\n: baz\npairs: !!pairs [qux, quux]\n`;
 	const options = {
 		parser: 'yaml',
 		plugins: [pluginYAML],
@@ -1322,7 +1355,7 @@ test('formats YAML 1.1 without warning when the writer makes a long key explicit
 	};
 	const output = await format(input, options);
 
-	expect(output).toContain('\nz: q\n? ');
+	expect(output).toContain('\nfoo: bar\n? ');
 	expect(parseYAML(output)).toStrictEqual(parseYAML(input));
 	await expect(format(output, options)).resolves.toBe(output);
 	expect(warn).not.toHaveBeenCalled();
@@ -2195,6 +2228,12 @@ test.each([
 		input: '{foo: "0X1F"}\n',
 		options: {},
 		output: '{ foo: 0X1F }\n',
+	},
+	{
+		filepath: '.prettierrc',
+		input: '{foo: -0x1F}\n',
+		options: {},
+		output: '{ foo: -0x1F }\n',
 	},
 	{
 		filepath: '.prettierrc',
@@ -3162,6 +3201,12 @@ test.each([
 		output: 'foo: # Comment\nbar: 1\n',
 	},
 	{
+		context: 'both comments when adding `null` after a multi-line key',
+		input: '? "foo\\nbar" # Comment 1\n  # Comment 2\n',
+		options: { yamlCollectionStyle: 'flow' },
+		output: '"foo\\nbar":\n  null\n  # Comment 1\n  # Comment 2\n',
+	},
+	{
 		context: 'an empty block value after a commented block key',
 		input: '? |- # Comment\n  foo\n: |\nbar: 1\n',
 		options: {},
@@ -3186,6 +3231,12 @@ test.each([
 		output: '{ "":\n    # Comment\n    "\\nbar" }\n',
 	},
 	{
+		context: 'a value’s leading comment when the block key has none',
+		input: '? |-\n  foo\n:\n  # Comment\n  bar\n',
+		options: {},
+		output: 'foo:\n  # Comment\n  bar\n',
+	},
+	{
 		context: 'the order of comments on a block key and its value',
 		input: '? |- # Comment 1\n  foo\n: # Comment 2\n  |\n  bar\n',
 		options: {},
@@ -3200,21 +3251,21 @@ test.each([
 	},
 	{
 		context: 'an inline ignore marker on a nested YAML 1.1 flow collection',
-		input: '%YAML 1.1\n---\np:\n  &k a: [{b: , c: d}] # prettier-ignore\n',
+		input: '%YAML 1.1\n---\nfoo:\n  &key bar: [{baz: , qux: quux}] # prettier-ignore\n',
 		options: { yamlCollectionStyle: 'block' },
-		output: '%YAML 1.1\n---\np:\n  &k a: [{ b: null, c: d }] # prettier-ignore\n',
+		output: '%YAML 1.1\n---\nfoo:\n  &key bar: [{ baz: null, qux: quux }] # prettier-ignore\n',
 	},
 	{
 		context: 'an inline ignore marker after an anchored key’s sequence',
-		input: 'p:\n  &k a: [x] # prettier-ignore\n  b:\n    c: 1\n',
+		input: 'foo:\n  &key bar: [baz] # prettier-ignore\n  qux:\n    quux: 1\n',
 		options: { yamlCollectionStyle: 'block', tabWidth: 4 },
-		output: 'p:\n    &k a: [x] # prettier-ignore\n    b:\n        c: 1\n',
+		output: 'foo:\n    &key bar: [baz] # prettier-ignore\n    qux:\n        quux: 1\n',
 	},
 	{
 		context: 'an inline ignore marker after a tagged key’s empty map',
-		input: 'p:\n  !!str a: {} # prettier-ignore\n  b:\n    c: 1\n',
+		input: 'foo:\n  !!str bar: {} # prettier-ignore\n  baz:\n    qux: 1\n',
 		options: { yamlCollectionStyle: 'flow', tabWidth: 4 },
-		output: 'p:\n    !!str a: {} # prettier-ignore\n    b: { c: 1 }\n',
+		output: 'foo:\n    !!str bar: {} # prettier-ignore\n    baz: { qux: 1 }\n',
 	},
 	{
 		context: 'an inline ignore comment when the value has its own comment',
@@ -3546,53 +3597,53 @@ test.each([
 	{
 		context:
 			'a quoted value converted to a block before a comment-only document',
-		input: '- "a\\nb"\n---\n# Comment\n',
+		input: '- "foo\\nbar"\n---\n# Comment\n',
 		options: { yamlBlockStyle: 'literal' },
-		output: '- |-\n  a\n  b\n...\n---\n# Comment\n',
+		output: '- |-\n  foo\n  bar\n...\n---\n# Comment\n',
 	},
 	{
 		context:
 			'a root string starting with a document marker before a comment-only document',
-		input: '"---a"\n---\n# Comment\n',
+		input: '"---foo"\n---\n# Comment\n',
 		options: {},
-		output: '|-\n  ---a\n...\n---\n# Comment\n',
+		output: '|-\n  ---foo\n...\n---\n# Comment\n',
 	},
 	{
 		context:
-			'an empty collection after a block with a trailing blank line before a comment-only document',
-		input: '- |+\n  a\n\n- []\n---\n# Comment\n',
+			'a block’s trailing blank line before an empty sequence and a comment-only document',
+		input: '- |+\n  foo\n\n- []\n---\n# Comment\n',
 		options: {},
-		output: '- |+\n  a\n\n- []\n---\n# Comment\n',
+		output: '- |+\n  foo\n\n- []\n---\n# Comment\n',
 	},
 	{
 		context: 'a sequence’s final block before a comment-only document',
-		input: '- |-\n  a\n  b\n---\n# Comment\n',
+		input: '- |-\n  foo\n  bar\n---\n# Comment\n',
 		options: {},
-		output: '- |-\n  a\n  b\n...\n---\n# Comment\n',
+		output: '- |-\n  foo\n  bar\n...\n---\n# Comment\n',
 	},
 	{
 		context: 'a block before a tagged empty document with a comment',
-		input: '- |-\n  a\n  b\n---\n!!null "" # Comment\n',
+		input: '- |-\n  foo\n  bar\n---\n!!null "" # Comment\n',
 		options: {},
-		output: '- |-\n  a\n  b\n...\n---\n!!null\n# Comment\n',
+		output: '- |-\n  foo\n  bar\n...\n---\n!!null\n# Comment\n',
 	},
 	{
 		context: 'a comment above a quoted empty root in the next document',
-		input: '- |-\n  a\n---\n# Comment\n!!null ""\n',
+		input: '- |-\n  foo\n---\n# Comment\n!!null ""\n',
 		options: {},
-		output: '- |-\n  a\n...\n---\n!!null\n# Comment\n',
+		output: '- |-\n  foo\n...\n---\n!!null\n# Comment\n',
 	},
 	{
 		context: 'a comment below a quoted empty root in the next document',
-		input: '|\n  a\n---\n!!null ""\n# Comment\n',
+		input: '|\n  foo\n---\n!!null ""\n# Comment\n',
 		options: {},
-		output: '|\n  a\n...\n---\n!!null\n# Comment\n',
+		output: '|\n  foo\n...\n---\n!!null\n# Comment\n',
 	},
 	{
 		context: 'a comment between a quoted empty root and a third document',
-		input: '|\n  a\n---\n!!null ""\n\n# Comment\n---\nb: 1\n',
+		input: '|\n  foo\n---\n!!null ""\n\n# Comment\n---\nbar: 1\n',
 		options: {},
-		output: '|\n  a\n...\n---\n!!null\n# Comment\n---\nb: 1\n',
+		output: '|\n  foo\n...\n---\n!!null\n# Comment\n---\nbar: 1\n',
 	},
 	{
 		context: 'a single-line block before a document comment',
@@ -3719,6 +3770,12 @@ test.each([
 		output: '%YAML 1.1\n---\nfoo:\n  !!timestamp "2020-01-01\\t12:00:00": { bar: 1 } # prettier-ignore\n  baz: { qux: 2 }\n',
 	},
 	{
+		context: 'a mapping and a multi-line string with the same custom tag',
+		input: 'foo: !bar {baz: 1}\nqux: !bar |\n  quux\n  corge\n',
+		options: {},
+		output: 'foo: !bar { baz: 1 }\nqux: !bar |\n  quux\n  corge\n',
+	},
+	{
 		context:
 			'tagged strings beside an ordered mapping that registers their tag',
 		input: 'foo: !!omap "-\\nbar"\nbaz: !!omap "?\\nqux"\nquux: !!omap [ corge: 1 ]\n',
@@ -3770,6 +3827,13 @@ test.each([
 		output: '%YAML 1.1\n---\nfoo: "\\x9f"\n',
 	},
 	{
+		context:
+			'a multi-line YAML 1.1 key when removing quotes in block style',
+		input: '%YAML 1.1\n---\n? "foo\\nbar" # Comment\n',
+		options: {},
+		output: '%YAML 1.1\n---\n? foo\n\n  bar # Comment\n',
+	},
+	{
 		context: 'quotes around a multi-line YAML 1.1 key containing `:#`',
 		input: '%YAML 1.1\n---\n? "foo:#bar\\nbaz"\n: 1\n',
 		options: {},
@@ -3813,6 +3877,18 @@ test.each([
 		input: '%YAML 1.2\n---\nfoo: "bar\u0085baz"\n',
 		options: {},
 		output: '%YAML 1.2\n---\nfoo: "bar\u0085baz"\n',
+	},
+	{
+		context: 'quotes around YAML 1.1 keys ending in a bracket or brace',
+		input: '%YAML 1.1\n---\n"foo[":  1\n"foo]":  2\n"bar{":  3\n"bar}":  4\n',
+		options: {},
+		output: '%YAML 1.1\n---\n"foo[": 1\n"foo]": 2\n"bar{": 3\n"bar}": 4\n',
+	},
+	{
+		context: 'plain style for a YAML 1.1 value with an accented letter',
+		input: '%YAML 1.1\n---\nfoo:  café\n',
+		options: {},
+		output: '%YAML 1.1\n---\nfoo: café\n',
 	},
 	{
 		context: 'YAML 1.1 line and paragraph separators in keys and values',

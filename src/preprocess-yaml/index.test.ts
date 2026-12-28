@@ -212,17 +212,27 @@ test('prefers `yamlQuoteValues` and flow `yamlCollectionStyle` over `yamlBlockSt
 	);
 });
 
-test('honors explicit block style with a leading line feed and a comment', () => {
-	const input = 'foo: "\\nbar" # Comment\n';
+test.each([
+	{ comment: 'Comment', context: 'an ordinary comment' },
+	{
+		comment: 'See prettier-ignore',
+		context: 'a comment that mentions `prettier-ignore`',
+	},
+])(
+	'preserves a leading line feed in literal style with $context',
+	({ comment }) => {
+		const input = `foo: "\\nbar" # ${comment}\n`;
+		const options = { yamlBlockStyle: 'literal' } as const;
 
-	const output = preprocess(input, { yamlBlockStyle: 'literal' });
+		const output = preprocess(input, options);
 
-	expect(output).toBe('foo: |- # Comment\n  \n  bar\n');
-	expect(preprocess(output)).toBe(output);
-	expect(parseDocument(output).toJS()).toStrictEqual(
-		parseDocument(input).toJS()
-	);
-});
+		expect(output).toBe(`foo: |- # ${comment}\n  \n  bar\n`);
+		expect(preprocess(output, options)).toBe(output);
+		expect(parseDocument(output).toJS()).toStrictEqual(
+			parseDocument(input).toJS()
+		);
+	}
+);
 
 test('supports `yamlBlockStyle` with plain multi-line values', () => {
 	const input = `foo: bar

@@ -148,8 +148,8 @@ export default function preprocessYAML(
 						...callbacks
 					);
 
-					// A long key can revert to plain style when its quoted form
-					// exceeds the limit. YAML 1.1 forbids flow punctuation there.
+					// A long key can lose its quotes to fit the length limit.
+					// YAML 1.1 forbids flow punctuation in plain implicit keys.
 					checkPlainKeys ||=
 						ctx.implicitKey === true &&
 						ctx.doc.directives!.yaml.version === '1.1' &&
@@ -224,8 +224,8 @@ export default function preprocessYAML(
 		}
 	}
 
-	// Quoting a timestamp key as a string avoids the explicit tag that
-	// would otherwise be needed to preserve a tab.
+	// Quoting a timestamp key as a string avoids the explicit tag that would
+	// otherwise be needed to preserve a tab.
 	const hasKeyProperties = (key: Scalar) =>
 		key.anchor !== undefined ||
 		key.tag !== undefined ||
@@ -298,8 +298,8 @@ export default function preprocessYAML(
 				return;
 			}
 
-			// In block style, Prettier can put the colon inside a comment
-			// that ends with a blank line or spans several lines.
+			// In block style, Prettier can put the colon inside a comment that
+			// ends with a blank line or spans several lines.
 			const needsValue =
 				key.comment?.includes('\n') &&
 				(yamlCollectionStyle === 'flow' ||
@@ -353,9 +353,7 @@ export default function preprocessYAML(
 			const isString = typeof value === 'string';
 			const multiline = isString && value.includes('\n');
 			const hasTrailingWhitespace =
-				(isBlock || multiline) &&
-				isString &&
-				TRAILING_WHITESPACE.test(value);
+				multiline && TRAILING_WHITESPACE.test(value);
 
 			const isKey = key === 'key';
 			const pattern = isKey ? keyPattern : valuePattern;
@@ -411,7 +409,7 @@ export default function preprocessYAML(
 					value instanceof Date &&
 					stringValue.includes('\t')
 				) {
-					// The escaped spelling needs an explicit tag to remain a date.
+					// Tag the escaped timestamp so it still parses as a date.
 					node.tag = TIMESTAMP_TAG;
 				}
 
@@ -481,8 +479,8 @@ export default function preprocessYAML(
 
 			const requiresQuotes = QUOTED_ONLY_CHARACTERS.test(value);
 
-			// Prettier can drop the explicit marker on bare block keys
-			// except in sets. Flow keys must also fit on one line.
+			// Prettier can drop the explicit marker on bare block keys except
+			// in sets. Flow keys must also fit on one line.
 			const quoteKey =
 				yaml11 &&
 				isKey &&
@@ -500,8 +498,8 @@ export default function preprocessYAML(
 					(options.tabWidth !== 2 &&
 						path.filter(isCollection).length > 1));
 
-			// If a trailing comment moves to the block header, Prettier can add
-			// a blank line on every pass. Inline ignore markers must stay inline.
+			// Moving a trailing comment to the block header can add a blank
+			// line on every pass. Keep inline ignore markers in place.
 			const commentedBlankLine =
 				typeof comment === 'string' && /^[\t ]*\n/u.test(value);
 			const protectInlineIgnore =
@@ -524,9 +522,9 @@ export default function preprocessYAML(
 					protectLeadingSpaces ||
 					protectQuotedWhitespace)
 			) {
-				// An anchor or tag on the key can make Prettier detach a
-				// multi-line comment. On the next pass, the value can lose
-				// its quotes and gain extra line breaks.
+				// If the key has an anchor or tag, Prettier can detach
+				// multi-line comments. On the next pass, the value can lose its
+				// quotes and gain extra line breaks.
 				const pair = path.at(-1);
 
 				if (
@@ -576,8 +574,8 @@ export default function preprocessYAML(
 				return;
 			}
 
-			// A collection tag can bypass the string writer. In plain style
-			// an empty string key could then disappear.
+			// An empty string key can disappear in plain style if a collection
+			// tag bypasses the string writer.
 			if (value === '' && node.tag !== undefined) {
 				node.type = QUOTE_DOUBLE;
 				return;
@@ -589,8 +587,8 @@ export default function preprocessYAML(
 				node.type =
 					yamlBlockStyle === 'folded' ? BLOCK_FOLDED : BLOCK_LITERAL;
 			} else if (!requiresQuotes && !LINE_EDGE_WHITESPACE.test(value)) {
-				// YAML 1.1 excludes a hash immediately after a colon or
-				// a leading dash or question mark in plain scalars.
+				// YAML 1.1 forbids `:#` anywhere in plain scalars and `-#` or
+				// `?#` at the start.
 				if (yaml11 && /:#|^[-?]#/u.test(value)) {
 					node.type =
 						canUseBlock && multiline ? BLOCK_LITERAL : QUOTE_DOUBLE;
@@ -643,7 +641,8 @@ export default function preprocessYAML(
 
 		const { directives } = document;
 
-		// A bare tag handle is invalid or, for `!`, turns the date into a string.
+		// A bare `!` turns the date into a string. No other tag handle can
+		// stand alone.
 		if (
 			directives.tags[directives.tagString(TIMESTAMP_TAG)] ===
 			TIMESTAMP_TAG
@@ -736,10 +735,9 @@ export default function preprocessYAML(
 }
 
 /**
- * Checks the final YAML 1.1 key spelling. The writer can add `?` after
- * the tag writer returns, making a long key explicit. In braced mappings,
- * `yaml` doesn’t enforce the length limit. Count code points only if
- * the UTF-16 offsets suggest that a key could exceed it.
+ * Checks the printed YAML 1.1 document for implicit keys with forbidden flow
+ * punctuation or excessive length. The writer can still make a long key
+ * explicit by adding `?` after the tag writer returns.
  */
 function hasUnsafeKey(
 	document: ReturnType<typeof parseAllDocuments>[number],
@@ -772,6 +770,9 @@ function hasUnsafeKey(
 				return;
 			}
 
+			// In braced mappings, `yaml` doesn’t enforce the length limit.
+			// Count code points only if the UTF-16 offsets suggest the key
+			// could exceed it.
 			const [offset, end] = (pair.key as Node).range!;
 			const start =
 				properties.find(
@@ -793,8 +794,8 @@ function hasUnsafeKey(
 }
 
 /**
- * Keeps trailing comments out of the last block scalar. Returns whether
- * a comment moved from a nested collection.
+ * Keeps trailing comments out of the last block scalar. Reports whether any
+ * moved from nested collections.
  */
 function prepareDocumentEnd(
 	document: Document,
@@ -814,8 +815,8 @@ function prepareDocumentEnd(
 		return false;
 	}
 
-	// A comment around an empty root can move to the scalar or the
-	// following document on the next pass.
+	// A comment around an empty root can move to the scalar or the following
+	// document on the next pass.
 	const empty = getEmptyScalar(next.contents);
 	const followedByComment = Boolean(
 		empty &&
@@ -846,8 +847,8 @@ function prepareDocumentEnd(
 		return false;
 	}
 
-	// A closing bracket or brace already separates the value from
-	// any trailing collection comment.
+	// A closing bracket or brace already separates the value from any trailing
+	// collection comment.
 	let moved = false;
 
 	if (!collections.some((node) => node.flow)) {
@@ -862,8 +863,8 @@ function prepareDocumentEnd(
 		}
 	}
 
-	// A marker on its own line after the end marker can become a
-	// leading directive for the next document.
+	// A marker on its own line after the end marker can become a leading
+	// directive for the next document.
 	if (
 		document.comment?.includes('\n') &&
 		hasPrettierIgnoreComment({ commentBefore: document.comment })
@@ -879,8 +880,8 @@ function prepareDocumentEnd(
 }
 
 /**
- * Falls back to block style when flow syntax would misplace a comment
- * or expose a pair that requires braces.
+ * Falls back to block style when flow syntax would misplace a comment or expose
+ * a pair that requires braces.
  */
 function setCollectionStyle(
 	document: ReturnType<typeof parseAllDocuments>[number],
@@ -915,10 +916,10 @@ function setCollectionStyle(
 					(style === 'flow' && !hasTrailingComment);
 			}
 
-			// In !!omap and !!pairs, the writer omits the braces around
-			// each pair. YAML 1.1 requires them for keys with properties.
-			// With a quoted null, Prettier can also put the closing bracket
-			// inside a multi-line key comment.
+			// The writer omits braces around pairs in `!!omap` and `!!pairs`.
+			// YAML 1.1 requires braces for keys with properties. When `null` is
+			// quoted, Prettier can also move the closing bracket into the key’s
+			// multi-line comment.
 			const blockPair =
 				key === 'key' &&
 				isPair(parent) &&
@@ -948,15 +949,15 @@ function setCollectionStyle(
 						continue;
 					}
 
-					// Keep an inline ignore marker off the next entry when
-					// a pair forces its sequence into block style.
+					// When a pair forces its sequence into block style, keep
+					// the inline ignore marker off the next entry.
 					if (
 						blockPair &&
 						ancestor !== document.contents &&
 						ancestor.flow &&
 						ancestor.comment?.trim() === 'prettier-ignore'
 					) {
-						// With no style request a nested collection stays in
+						// With no style request, a nested collection stays in
 						// flow style. Keep the marker outside its delimiters.
 						const last = style
 							? getLastValue(ancestor, true)
@@ -976,8 +977,8 @@ function setCollectionStyle(
 }
 
 /**
- * Follows the last entry of each collection. A bare key can carry a
- * trailing comment even though it has no value.
+ * Follows the last entry of each collection. A bare key can carry a trailing
+ * comment even though it has no value.
  */
 function getLastValue(contents: unknown, includeBareKey = false): unknown {
 	let node = contents;
@@ -1001,8 +1002,8 @@ function getLastItem(
 		return item;
 	}
 
-	// A set prints only the key. A comment on its null value makes
-	// the writer reject the entire set.
+	// A set prints only the key. A comment on its null value makes the writer
+	// reject the entire set.
 	return includeBareKey && (item.value === null || isYAMLSet(collection))
 		? item.key
 		: item.value;
@@ -1147,8 +1148,8 @@ function writeScalar(
 
 	const yaml11 = ctx.doc.directives!.yaml.version === '1.1';
 
-	// YAML 1.1 treats NEL and both separators as line breaks even in
-	// quotes. It forbids raw DEL and the remaining C1 controls.
+	// YAML 1.1 treats `U+0085`, `U+2028`, and `U+2029` as line breaks even in
+	// quotes. In `U+007F`–`U+009F`, only `U+0085` may appear unescaped.
 	if (yaml11 && /[\u007F-\u009F\u2028\u2029]/.test(value)) {
 		item.type = Scalar.QUOTE_DOUBLE;
 
@@ -1164,8 +1165,8 @@ function writeScalar(
 
 	const original = sourceTypes.get(item);
 
-	// A substituted writer can change the indentation or folding even
-	// when the requested block style matches the source.
+	// A substituted writer can change the indentation or folding even when the
+	// requested block style matches the source.
 	const substituted =
 		item.format === COLLECTION_STRING ||
 		(item.tag !== undefined && SOURCE_TAG.test(item.tag));
@@ -1339,8 +1340,8 @@ function createSyntaxError(
 }
 
 /**
- * Places key comments before choosing collection styles. Returns whether a
- * `prettier-ignore` directive requires preserving the original stream.
+ * Places key comments before choosing collection styles. Reports whether
+ * `prettier-ignore` requires preserving the original stream.
  */
 function prepareComments(
 	document: ReturnType<typeof parseAllDocuments>[number]
@@ -1349,9 +1350,9 @@ function prepareComments(
 
 	visit(document, {
 		Pair(_index, { key, value }) {
-			// A block key loses its header when it becomes an implicit key.
-			// Put the comment before the value. On the value’s header it can
-			// make Prettier add a blank line to the value on each pass.
+			// A block key loses its header when it becomes implicit. Moving the
+			// comment to the value’s header can make Prettier add a blank line
+			// to the value on each pass.
 			if (
 				!isScalar(key) ||
 				!isBlockScalar(key) ||
@@ -1367,8 +1368,8 @@ function prepareComments(
 			} else if (
 				hasPrettierIgnoreComment({ commentBefore: key.comment })
 			) {
-				// Keep the marker inline. If a comment spans lines, the
-				// writer can detach it from the value on the next pass.
+				// Keep the marker inline. If a comment spans lines, the writer
+				// can detach it from the value on the next pass.
 				value.comment = value.comment
 					? `${key.comment} #${value.comment.replaceAll(/\n+/gu, ' #')}`
 					: key.comment;
