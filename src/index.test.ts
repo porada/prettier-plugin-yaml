@@ -3597,6 +3597,177 @@ test.each([
 		output: '%YAML 1.1\n---\n"foo\\Nbar": "baz\\N#qux"\n',
 	},
 	{
+		context: 'a sequence tag on a string starting with a dash',
+		input: 'foo: !!seq "-\\nbar"\n',
+		options: {},
+		output: 'foo: !!seq "-\\nbar"\n',
+	},
+	{
+		context: 'a colon before a line break in a tagged string in flow style',
+		input: '- !!seq "foo:\\nbar"\n',
+		options: { yamlCollectionStyle: 'flow' },
+		output: '[!!seq "foo:\\nbar"]\n',
+	},
+	{
+		context: 'a space before a line break in a string tagged as a mapping',
+		input: 'foo: !!map " \\n"\n',
+		options: { yamlBlockStyle: 'literal' },
+		output: 'foo: !!map "\\ \\n"\n',
+	},
+	{
+		context: 'literal style for a string that carries a sequence tag',
+		input: 'foo: !!seq "bar\\n"\n',
+		options: { yamlBlockStyle: 'literal' },
+		output: 'foo: !!seq |\n  bar\n',
+	},
+	{
+		context: 'a tagged multi-line key with an omitted value',
+		input: '!!seq "foo:\\nbar":\n',
+		options: { yamlCollectionStyle: 'flow' },
+		output: '{ !!seq "foo:\\nbar" }\n',
+	},
+	{
+		context: 'tabs on separate lines when folding a tagged string',
+		input: 'foo: !!seq "\\t\\n\\t\\n1"\n',
+		options: { yamlBlockStyle: 'folded' },
+		output: 'foo: !!seq "\\t\\n\\t\\n1"\n',
+	},
+	{
+		context: 'tabs on separate lines when folding a tagged literal block',
+		input: 'foo: !!seq |\n  \t\n  \t\n  1\n',
+		options: { yamlBlockStyle: 'folded' },
+		output: 'foo: !!seq "\\t\\n\\t\\n1\\n"\n',
+	},
+	{
+		context: 'a comment after a percent sign following a line separator',
+		input: '"\\L%"\n--- # Comment\n',
+		options: {},
+		output: '|-\n  \u2028%\n...\n---\n# Comment\n',
+	},
+	{
+		context:
+			'a comment after a percent sign following a paragraph separator',
+		input: '"\\P%"\n--- # Comment\n',
+		options: {},
+		output: '|-\n  \u2029%\n...\n---\n# Comment\n',
+	},
+	{
+		context:
+			'a comment after a document start marker following a line separator',
+		input: '"\\L---"\n--- # Comment\n',
+		options: {},
+		output: '|-\n  \u2028---\n...\n---\n# Comment\n',
+	},
+	{
+		context:
+			'a comment after a document end marker following a line separator',
+		input: '"\\L..."\n--- # Comment\n',
+		options: {},
+		output: '|-\n  \u2028...\n...\n---\n# Comment\n',
+	},
+	{
+		context: 'an inline ignore marker when a timestamp key needs a tag',
+		input: '%YAML 1.1\n---\nfoo:\n  2020-01-01\t12:00:00: { bar: 1 } # prettier-ignore\n  baz:\n    qux: 2\n',
+		options: { yamlCollectionStyle: 'block', tabWidth: 4 },
+		output: '%YAML 1.1\n---\nfoo:\n    !!timestamp "2020-01-01\\t12:00:00": { bar: 1 } # prettier-ignore\n    baz:\n        qux: 2\n',
+	},
+	{
+		context: 'a flow value under a timestamp key that needs a tag',
+		input: '%YAML 1.1\n---\nfoo:\n  2020-01-01\t12:00:00: { bar: 1 } # prettier-ignore\n  baz:\n    qux: 2\n',
+		options: { yamlCollectionStyle: 'flow' },
+		output: '%YAML 1.1\n---\nfoo:\n  !!timestamp "2020-01-01\\t12:00:00": { bar: 1 } # prettier-ignore\n  baz: { qux: 2 }\n',
+	},
+	{
+		context:
+			'tagged strings beside an ordered mapping that registers their tag',
+		input: 'foo: !!omap "-\\nbar"\nbaz: !!omap "?\\nqux"\nquux: !!omap [ corge: 1 ]\n',
+		options: {},
+		output: 'foo: !!omap "-\\nbar"\nbaz: !!omap "?\\nqux"\nquux: !!omap [corge: 1]\n',
+	},
+	{
+		context:
+			'plain YAML 1.1 values with a hash after an internal dash or question mark',
+		input: '%YAML 1.1\n---\n["foo-#bar", "foo?#bar"]\n',
+		options: {},
+		output: '%YAML 1.1\n---\n[foo-#bar, foo?#bar]\n',
+	},
+	{
+		context: 'a plain YAML 1.2 value containing `:#`',
+		input: 'foo: "bar:#baz"\n',
+		options: {},
+		output: 'foo: bar:#baz\n',
+	},
+	{
+		context: 'block style under a plain key with an inline ignore marker',
+		input: 'foo:\n  bar: { baz: 1 } # prettier-ignore\n  qux:\n    quux: 2\n',
+		options: { yamlCollectionStyle: 'block', tabWidth: 4 },
+		output: 'foo:\n    bar:\n        baz: 1\n        # prettier-ignore\n    qux:\n        quux: 2\n',
+	},
+	{
+		context:
+			'a percent sign at the end of a word before a document with a comment',
+		input: '"foo%"\n--- # Comment\n',
+		options: {},
+		output: 'foo%\n---\n# Comment\n',
+	},
+	{
+		context: 'a line separator before text that starts with a letter',
+		input: '"foo\\Lbar"\n--- # Comment\n',
+		options: {},
+		output: 'foo\u2028bar\n---\n# Comment\n',
+	},
+	{
+		context: 'escaped `U+007F` in YAML 1.1',
+		input: '%YAML 1.1\n---\nfoo: "\\x7f"\n',
+		options: {},
+		output: '%YAML 1.1\n---\nfoo: "\\x7f"\n',
+	},
+	{
+		context: 'escaped `U+009F` in YAML 1.1',
+		input: '%YAML 1.1\n---\nfoo: "\\x9f"\n',
+		options: {},
+		output: '%YAML 1.1\n---\nfoo: "\\x9f"\n',
+	},
+	{
+		context: 'quotes around a multi-line YAML 1.1 key containing `:#`',
+		input: '%YAML 1.1\n---\n? "foo:#bar\\nbaz"\n: 1\n',
+		options: {},
+		output: '%YAML 1.1\n---\n"foo:#bar\\nbaz": 1\n',
+	},
+	{
+		context: 'quotes around a single-line YAML 1.1 value containing `:#`',
+		input: '%YAML 1.1\n---\nfoo: "bar:#baz"\n',
+		options: {},
+		output: '%YAML 1.1\n---\nfoo: "bar:#baz"\n',
+	},
+	{
+		context: 'escaped YAML 1.1 controls in a string with a numeric tag',
+		input: '%YAML 1.1\n---\nfoo: !!int "\\x7f\\x80\\x84\\x85\\x86\\x9f"\n',
+		options: {},
+		output: '%YAML 1.1\n---\nfoo: !!int "\\x7f\\x80\\x84\\N\\x86\\x9f"\n',
+	},
+	{
+		context:
+			'quotes around a hash after a colon or leading indicator in YAML 1.1',
+		input: '%YAML 1.1\n---\n["foo:#bar", "-#bar", "?#bar", ":#bar", "foo#bar", "foo:bar#baz"]\n',
+		options: {},
+		output: '%YAML 1.1\n---\n["foo:#bar", "-#bar", "?#bar", ":#bar", foo#bar, foo:bar#baz]\n',
+	},
+	{
+		context:
+			'literal style for a YAML 1.1 value containing a colon followed by a hash',
+		input: '%YAML 1.1\n---\nfoo: "bar:#baz\\nqux"\n',
+		options: {},
+		output: '%YAML 1.1\n---\nfoo: |-\n  bar:#baz\n  qux\n',
+	},
+	{
+		context:
+			'whitespace before a line feed when a hash rules out plain style in YAML 1.1',
+		input: '%YAML 1.1\n---\nfoo: "\u3000\\nbar:#baz" # Comment\n',
+		options: {},
+		output: '%YAML 1.1\n---\nfoo: "\u3000\\nbar:#baz" # Comment\n',
+	},
+	{
 		context: 'a literal `U+0085` in YAML 1.2',
 		input: '%YAML 1.2\n---\nfoo: "bar\u0085baz"\n',
 		options: {},

@@ -27,6 +27,8 @@ import {
 import { stringTag } from 'yaml/util';
 import createYAMLKeyComparator from '../compare-yaml-keys/index.ts';
 
+const COLLECTION_STRING = 'collection-string';
+
 const DOCUMENT_MARKER_PREFIX = /^(?:---|\.\.\.)/u;
 
 const FLOW_PUNCTUATION = /[,[\]{}]/u;
@@ -414,6 +416,30 @@ export default function preprocessYAML(
 				return;
 			}
 
+			// A collection tag on a multi-line string can bypass the read-back
+			// check. Register the scalar format after parsing, when other nodes
+			// may have added tags to this document’s schema.
+			if (multiline && node.tag) {
+				const { tags } = (path[0] as Document).schema;
+				const match = tags.findLast(({ tag }) => tag === node.tag);
+
+				if (match?.collection) {
+					const writer = tags.find(
+						({ tag }) => tag === stringTag.tag
+					)!;
+
+					tags.push({
+						...writer,
+						format: COLLECTION_STRING,
+						tag: node.tag,
+					});
+				}
+
+				if (match?.collection ?? match?.format === COLLECTION_STRING) {
+					node.format = COLLECTION_STRING;
+				}
+			}
+
 			const inFlow = path.some(
 				(ancestor) => isCollection(ancestor) && ancestor.flow
 			);
@@ -561,7 +587,14 @@ export default function preprocessYAML(
 				node.type =
 					yamlBlockStyle === 'folded' ? BLOCK_FOLDED : BLOCK_LITERAL;
 			} else if (!requiresQuotes && !LINE_EDGE_WHITESPACE.test(value)) {
-				node.type = PLAIN;
+				// YAML 1.1 excludes a hash immediately after a colon or
+				// a leading dash or question mark in plain scalars.
+				if (yaml11 && /:#|^[-?]#/u.test(value)) {
+					node.type =
+						canUseBlock && multiline ? BLOCK_LITERAL : QUOTE_DOUBLE;
+				} else {
+					node.type = PLAIN;
+				}
 			} else if (
 				(multiline && (type === PLAIN || type === QUOTE_SINGLE)) ||
 				(isBlock && inFlow)
@@ -783,7 +816,8 @@ function prepareDocumentEnd(
 		last === root
 			? block ||
 				(typeof value === 'string' &&
-					DOCUMENT_MARKER_PREFIX.test(value))
+					(DOCUMENT_MARKER_PREFIX.test(value) ||
+						/[\u2028\u2029](?:%|---|\.\.\.)/u.test(value)))
 			: block &&
 				(followedByComment ||
 					(typeof value === 'string' &&
@@ -855,7 +889,7 @@ function setCollectionStyle(
 					node.comment?.trim() === 'prettier-ignore' &&
 					isPair(parent) &&
 					isScalar(parent.key) &&
-					(parent.key.anchor ?? parent.key.tag);
+					hasKeyProperties(parent.key);
 
 				node.flow =
 					Boolean(keepInline) ||
@@ -1094,21 +1128,28 @@ function writeScalar(
 
 	const yaml11 = ctx.doc.directives!.yaml.version === '1.1';
 
-	// YAML 1.1 treats these characters as line breaks even inside quotes.
-	if (yaml11 && /[\u0085\u2028\u2029]/.test(value)) {
+	// YAML 1.1 treats NEL and both separators as line breaks even in
+	// quotes. It forbids raw DEL and the remaining C1 controls.
+	if (yaml11 && /[\u007F-\u009F\u2028\u2029]/.test(value)) {
 		item.type = Scalar.QUOTE_DOUBLE;
 
 		return write(item, ctx, onComment, onChompKeep)
 			.replaceAll('\u0085', String.raw`\N`)
 			.replaceAll('\u2028', String.raw`\L`)
-			.replaceAll('\u2029', String.raw`\P`);
+			.replaceAll('\u2029', String.raw`\P`)
+			.replaceAll(
+				/[\u007F-\u009F]/gu,
+				(char) => String.raw`\x${char.codePointAt(0)!.toString(16)}`
+			);
 	}
 
 	const original = sourceTypes.get(item);
 
 	// A substituted writer can change the indentation or folding even
 	// when the requested block style matches the source.
-	const substituted = item.tag !== undefined && SOURCE_TAG.test(item.tag);
+	const substituted =
+		item.format === COLLECTION_STRING ||
+		(item.tag !== undefined && SOURCE_TAG.test(item.tag));
 	const checkBlock = substituted && isBlockScalar(item);
 
 	if ((original !== item.type || checkBlock) && sourceTypes.has(item)) {
