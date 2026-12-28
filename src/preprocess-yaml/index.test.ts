@@ -553,6 +553,15 @@ qux: 9007199254740993:00
 	expect(output).toBe(input);
 });
 
+test('keeps unrelated tags verbatim when restoring the timestamp shorthand', () => {
+	const input =
+		'%YAML 1.1\n%TAG !! tag:example.org,2002:\n%TAG ! tag:yaml.org,2002:timestamp\n---\nfoo: 2001-12-14\t21:59:43\nbar: !<tag:yaml.org,2002:> baz\n';
+
+	expect(preprocess(input)).toBe(
+		'%YAML 1.1\n%TAG ! tag:yaml.org,2002:timestamp\n---\nfoo: !!timestamp "2001-12-14\\t21:59:43"\nbar: !<tag:yaml.org,2002:> baz\n'
+	);
+});
+
 test('preserves timestamp spelling in YAML 1.1 documents', () => {
 	const input = `%YAML 1.1
 ---

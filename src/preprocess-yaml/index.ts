@@ -60,6 +60,8 @@ const SOURCE_TAG = /^tag:yaml\.org,2002:(?:float|int|timestamp)$/;
 
 const STABLE_JSON_DECIMAL = /^-?(?:0|[1-9]\d*)(?:\.\d*[1-9])?$/;
 
+const TIMESTAMP_TAG = 'tag:yaml.org,2002:timestamp';
+
 const TRAILING_WHITESPACE = /(?:^|\n)\n$|[\t ]\n?$/u;
 
 const YAML_PRAGMA_PREFIX = prettierPrinters.yaml.insertPragma!('');
@@ -410,7 +412,7 @@ export default function preprocessYAML(
 					stringValue.includes('\t')
 				) {
 					// The escaped spelling needs an explicit tag to remain a date.
-					node.tag = 'tag:yaml.org,2002:timestamp';
+					node.tag = TIMESTAMP_TAG;
 				}
 
 				return;
@@ -638,6 +640,23 @@ export default function preprocessYAML(
 		}
 
 		visit(document, scalarVisitor);
+
+		const { directives } = document;
+
+		// A bare tag handle is invalid or, for `!`, turns the date into a string.
+		if (
+			directives.tags[directives.tagString(TIMESTAMP_TAG)] ===
+			TIMESTAMP_TAG
+		) {
+			// If the writer drops an unused `%TAG !!` directive, the default
+			// handle is available in the output.
+			const timestamp = directives.toString(document).includes('%TAG !! ')
+				? `!<${TIMESTAMP_TAG}>`
+				: '!!timestamp';
+			const tagString = directives.tagString.bind(directives);
+			directives.tagString = (tag) =>
+				tag === TIMESTAMP_TAG ? timestamp : tagString(tag);
+		}
 
 		const previous = documents[index - 1];
 

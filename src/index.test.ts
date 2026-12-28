@@ -1661,6 +1661,47 @@ test.each([
 	}
 );
 
+test.each([
+	{ handle: '!', prefix: '%TAG !! tag:example.org,2002:\n' },
+	{ handle: '!!', prefix: '' },
+	{ handle: '!t!', prefix: '%TAG !! tag:example.org,2002:\n' },
+])(
+	'preserves a timestamp when `$handle` names its entire tag URI',
+	async ({ handle, prefix }) => {
+		const header = `%YAML 1.1\n${prefix}%TAG ${handle} tag:yaml.org,2002:timestamp\n---\n`;
+		const input = `${header}foo: 2001-12-14\t21:59:43\nbar: !!suffix baz\n`;
+		const options = { parser: 'yaml', plugins: [pluginYAML] };
+
+		const output = await format(input, options);
+
+		expect(output).toBe(
+			`${header}foo: !<tag:yaml.org,2002:timestamp> "2001-12-14\\t21:59:43"\nbar: !!suffix baz\n`
+		);
+		await expect(format(output, options)).resolves.toBe(output);
+	}
+);
+
+test('keeps explicit YAML 1.2 timestamps distinct from untagged dates', async () => {
+	const input =
+		'%TAG !! tag:yaml.org,2002:timestamp\n---\nfoo: !<tag:yaml.org,2002:timestamp> 2001-12-14\nbar: 2001-12-14\n';
+	const options = { parser: 'yaml', plugins: [pluginYAML] };
+
+	await expect(format(input, options)).resolves.toBe(input);
+});
+
+test('uses `!!timestamp` instead of a bare handle when the writer drops `%TAG !!`', async () => {
+	const input =
+		'%YAML 1.1\n%TAG !! tag:example.org,2002:\n%TAG ! tag:yaml.org,2002:timestamp\n---\n2001-12-14\t21:59:43\n';
+	const options = { parser: 'yaml', plugins: [pluginYAML] };
+
+	const output = await format(input, options);
+
+	expect(output).toBe(
+		'%YAML 1.1\n%TAG ! tag:yaml.org,2002:timestamp\n---\n!!timestamp "2001-12-14\\t21:59:43"\n'
+	);
+	await expect(format(output, options)).resolves.toBe(output);
+});
+
 test('preserves a YAML 1.1 timestamp key when quoting its omitted value', async () => {
 	const input = '%YAML 1.1\n---\n!!pairs [ !!timestamp 2000-01-01 ]\n';
 	const options = {
