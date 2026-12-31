@@ -131,11 +131,11 @@ When the keys meet through a **merge**, formatting stays stable. Consumers that 
 
 ### Parser Composition
 
-Prettier must select this plugin’s parser. [List it last](../README.md#usage) among plugins that register the selected parser name. A plugin that supplies only `printers.yaml` can appear in either position. Its `insertPragma` hook can affect [preprocessing](#cursor-and-range-formatting) and [error locations](#error-locations) if Prettier selects that printer.
+Prettier must select this plugin’s parser. This plugin [must be last](../README.md#usage) among the plugins that register the selected parser name. A plugin that supplies only `printers.yaml` can appear in either position. Its `insertPragma` hook can affect [preprocessing](#cursor-and-range-formatting) and [error locations](#error-locations) if Prettier selects that printer.
 
 The plugin supports only one registration per formatting call. This limit covers repeated entries for the same object and separately loaded copies of any version. Register each earlier parser only once. All YAML parsers must use Prettier’s `yaml` AST format. Earlier parsers must leave `options.plugins`, `options.parser`, and `options.astFormat` unchanged. They must not copy, inherit from, wrap, re-register, or call this plugin’s parser.
 
-The plugin delegates `preprocess` and `parse` to the nearest earlier parser registered under the selected name. Both hooks share that parser, even when it’s loaded lazily. If it omits `preprocess`, no earlier preprocessor runs. The plugin applies YAML options and checks for duplicate keys after prior preprocessing. It uses the earlier parser’s location functions during delegation and after a successful parse. Changes to those functions carry over between hooks. If the earlier preprocessor changes the text, the plugin [omits `loc` from diagnostics](#error-locations).
+The plugin delegates `preprocess` and `parse` to the nearest earlier parser registered under the selected name. Both hooks share that parser, even when it’s loaded lazily. If it omits `preprocess`, no earlier preprocessor runs. By default, the plugin uses the earlier parser’s location functions during delegation and after a successful parse. An override of `options.locStart` or `options.locEnd` takes precedence and carries over between hooks. The plugin applies YAML options and checks for duplicate keys after prior preprocessing. If the earlier preprocessor changes the text, the plugin [omits `loc` from diagnostics](#error-locations).
 
 Prettier checks pragmas with the built-in YAML predicates. A pragma recognized only by an earlier parser has no effect, so `requirePragma` skips the file and `checkIgnorePragma` permits formatting.
 
