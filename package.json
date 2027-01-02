@@ -40,11 +40,11 @@
 		"@standard-config/oxlint": "^2.19.0",
 		"@standard-config/oxlint-stylistic": "^2.19.0",
 		"@standard-config/prettier": "^1.23.1",
-		"@standard-config/tsconfig": "^3.2.0",
+		"@standard-config/tsconfig": "^4.0.0",
 		"@vitest/coverage-v8": "5.1.2",
 		"prettier": "^3.10.3",
 		"publint": "^0.3.25",
-		"typescript": "^6.0.3",
+		"typescript": "^7.1.2",
 		"vite-plus": "^1.12.0"
 	},
 	"scripts": {
